@@ -489,10 +489,12 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
 .tpl-cell {
   display: flex; flex-direction: column; align-items: center; gap: 3px;
   padding: 10px 4px; border-radius: 12px; background: var(--bg);
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
 }
 .tpl-cell .tpl-ico { font-size: 22px; }
 .tpl-cell .tpl-name { font-size: 12px; font-weight: 600; }
 .tpl-cell .tpl-amt { font-size: 11px; color: var(--text-3); }
+.tpl-cell:active { background: var(--primary-light); }
 
 /* ---------- 底部弹出的分类选择面板 ---------- */
 .catpicker-sheet {

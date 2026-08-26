@@ -911,7 +911,24 @@ function buildCatManager() {
     if (back) back.addEventListener('click', () => { catManageState.viewParentId = ''; catManageState.parentId = ''; render(); });
 
     sheetBody.querySelectorAll('#cm-list .cat-cell').forEach((cell) => {
+      // 长按手势（兼容 iOS/Android）：500ms 触发删除
+      let cpTimer = null, cpTriggered = false;
+      cell.addEventListener('touchstart', () => {
+        cpTriggered = false;
+        cpTimer = setTimeout(() => {
+          cpTriggered = true;
+          if (navigator.vibrate) navigator.vibrate(15);
+          deleteCategoryCell(cell);
+        }, 500);
+      }, { passive: true });
+      cell.addEventListener('touchend', () => clearTimeout(cpTimer));
+      cell.addEventListener('touchmove', () => clearTimeout(cpTimer));
+      cell.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        deleteCategoryCell(cell);
+      });
       cell.addEventListener('click', async () => {
+        if (cpTriggered) { cpTriggered = false; return; }
         const c = state.categories.find((x) => x.id === cell.dataset.edit);
         if (!c) return;
         if (!isViewingSub) {
@@ -932,8 +949,7 @@ function buildCatManager() {
         catManageState.editingId = c.id; catManageState.name = c.name; catManageState.icon = c.icon; catManageState.color = c.color;
         render();
       });
-      cell.addEventListener('contextmenu', async (e) => {
-        e.preventDefault();
+      async function deleteCategoryCell(cell) {
         const c = state.categories.find((x) => x.id === cell.dataset.edit);
         if (!c) return;
         if (confirm(`删除分类「${c.name}」？${c.parentId ? '' : '其下二级分类也会一并删除。'}账单将保留但该分类清空`)) {
@@ -941,7 +957,7 @@ function buildCatManager() {
           await refreshData();
           render();
         }
-      });
+      }
     });
   };
   render();

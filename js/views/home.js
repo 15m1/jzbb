@@ -151,14 +151,28 @@ export async function renderHome() {
   });
 
   content.querySelectorAll('.tpl-cell').forEach((b) => {
-    b.addEventListener('click', () => {
-      const tpl = state.templates.find((x) => x.id === b.dataset.tpl);
-      if (tpl) openRecordWithTemplate(tpl);
-    });
-    // 长按管理模板
+    // 长按手势（兼容 iOS/Android）：500ms 触发管理菜单
+    let longPressTimer = null;
+    let longPressTriggered = false;
+    b.addEventListener('touchstart', (e) => {
+      longPressTriggered = false;
+      longPressTimer = setTimeout(() => {
+        longPressTriggered = true;
+        if (navigator.vibrate) navigator.vibrate(15);
+        openTplMenu(b.dataset.tpl);
+      }, 500);
+    }, { passive: true });
+    b.addEventListener('touchend', () => clearTimeout(longPressTimer));
+    b.addEventListener('touchmove', () => clearTimeout(longPressTimer));
+    // 桌面/安卓 Chrome 长按
     b.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       openTplMenu(b.dataset.tpl);
+    });
+    b.addEventListener('click', () => {
+      if (longPressTriggered) { longPressTriggered = false; return; }
+      const tpl = state.templates.find((x) => x.id === b.dataset.tpl);
+      if (tpl) openRecordWithTemplate(tpl);
     });
   });
 
