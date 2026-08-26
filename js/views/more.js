@@ -177,44 +177,52 @@ async function renderTemplates() {
   const tpls = state.templates;
   const catMap = {};
   state.categories.forEach((c) => { catMap[c.id] = c; });
+  const accMap = {};
+  state.accounts.forEach((a) => { accMap[a.id] = a; });
+
+  const expenseTpls = tpls.filter((t) => t.type === 'expense');
+  const incomeTpls = tpls.filter((t) => t.type === 'income');
+
+  const tplRow = (tp) => {
+    const cat = catMap[tp.categoryId];
+    const acc = accMap[tp.accountId];
+    return `<div class="tx-item" style="padding:10px 2px" data-tplid="${tp.id}">
+      <span class="tx-cat-ico" style="background:${(cat ? cat.color : '#10b981')}22">${tp.icon || (cat ? cat.icon : '📦')}</span>
+      <div class="tx-main">
+        <div class="tx-name">${tp.name}</div>
+        <div class="tx-note">${acc ? acc.name : ''}${cat ? ' · ' + cat.name : ''}${tp.note ? ' · ' + tp.note : ''}</div>
+      </div>
+      <div class="tx-actions">
+        <button class="icon-btn" data-edit="tp:${tp.id}">✏️</button>
+        <button class="icon-btn" data-del="tp:${tp.id}">🗑️</button>
+      </div>
+      <div class="tx-amount ${tp.type}">${tp.type === 'income' ? '+' : '-'}${fmtMoney(tp.amount)}</div>
+    </div>`;
+  };
 
   content.innerHTML = `
     ${pageHead('记账模板')}
-    <div class="hint" style="margin-bottom:12px">常用账单一键快速记账。点模板可直接使用，点✏️编辑，点🗑️删除。</div>
-    ${tpls.length ? tpls.map((tp) => {
-      const cat = catMap[tp.categoryId];
-      return `<div class="card" style="margin-bottom:10px">
-        <div class="tx-item" style="padding:4px 0">
-          <span class="tx-cat-ico" style="background:${(cat ? cat.color : '#10b981')}22">${tp.icon || (cat ? cat.icon : '📦')}</span>
-          <div class="tx-main">
-            <div class="tx-name">${tp.name} <small style="color:var(--text-3);font-weight:400">${cat ? cat.name : ''}</small></div>
-            <div class="tx-note">${tp.note || ''}</div>
-          </div>
-          <div class="tx-amount ${tp.type}">${tp.type === 'income' ? '+' : '-'}${fmtMoney(tp.amount)}</div>
-          <div class="tx-actions">
-            <button class="icon-btn" data-edit="tp:${tp.id}">✏️</button>
-            <button class="icon-btn" data-del="tp:${tp.id}">🗑️</button>
-          </div>
-        </div>
-        <div class="tx-actions" style="gap:10px;margin-top:4px">
-          <button class="btn ghost" style="flex:1;width:auto;padding:9px" data-use="${tp.id}">⚡ 立即记账</button>
-        </div>
-      </div>`;
-    }).join('') : '<div class="empty"><div class="e-ico">⭐</div><p>还没有模板，记账时点「存为模板」即可添加</p></div>'}
-    <button class="btn" id="add-tpl" style="margin-top:10px">＋ 从记账生成新模板</button>
+    <div class="hint" style="margin-bottom:12px">点模板直接记账，✏️编辑，🗑️删除。</div>
+    ${expenseTpls.length ? `<div class="card"><div class="card-title">支出模板</div>${expenseTpls.map(tplRow).join('')}</div>` : ''}
+    ${incomeTpls.length ? `<div class="card"><div class="card-title">收入模板</div>${incomeTpls.map(tplRow).join('')}</div>` : ''}
+    ${!expenseTpls.length && !incomeTpls.length ? '<div class="empty"><div class="e-ico">⭐</div><p>还没有模板，记账时点「存为模板」即可添加</p></div>' : ''}
+    <button class="btn" id="add-tpl" style="margin-top:10px">＋ 新建模板</button>
   `;
 
-  // 使用模板记一笔
-  content.querySelectorAll('[data-use]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const tpl = tpls.find((x) => x.id === b.dataset.use);
-      if (tpl) { openRecordWithTemplate(tpl); }
+  // 点模板行直接记账
+  content.querySelectorAll('[data-tplid]').forEach((row) => {
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.icon-btn')) return;
+      const tpl = tpls.find((x) => x.id === row.dataset.tplid);
+      if (tpl) openRecordWithTemplate(tpl);
     });
   });
 
   // 编辑模板
   content.querySelectorAll('[data-edit^="tp:"]').forEach((b) => {
-    b.addEventListener('click', () => {
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       const id = b.dataset.edit.slice(3);
       const tpl = tpls.find((x) => x.id === id);
       if (tpl) showTemplateForm(tpl);
@@ -223,7 +231,9 @@ async function renderTemplates() {
 
   // 删除模板
   content.querySelectorAll('[data-del^="tp:"]').forEach((b) => {
-    b.addEventListener('click', async () => {
+    b.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       const id = b.dataset.del.slice(3);
       if (confirm('确定删除这个模板吗？')) {
         await store.deleteTemplate(id);
@@ -257,6 +267,9 @@ function showTemplateForm(tpl) {
     <div class="field"><label>分类</label>
       <select id="t-cat">${cats.filter(c => c.type === type).map(c => `<option value="${c.id}" ${tpl && tpl.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}</select>
     </div>
+    <div class="field"><label>账户</label>
+      <select id="t-account">${state.accounts.map(a => `<option value="${a.id}" ${tpl && tpl.accountId === a.id ? 'selected' : ''}>${a.icon} ${a.name}</option>`).join('')}</select>
+    </div>
     <div class="field"><label>备注</label><input class="input" id="t-note" value="${tpl ? (tpl.note || '') : ''}" placeholder="可选"></div>
     <button class="btn" id="t-save">保存</button>
   `;
@@ -283,6 +296,7 @@ function showTemplateForm(tpl) {
     t.amount = Math.round(amount * 100) / 100;
     t.type = curType;
     t.categoryId = document.getElementById('t-cat').value;
+    t.accountId = document.getElementById('t-account').value;
     t.note = document.getElementById('t-note').value.trim();
     t.icon = getTplIcon(t);
     await store.saveTemplate(t);
