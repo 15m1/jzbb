@@ -136,19 +136,25 @@ function openBookSwitcher() {
   let icon = icons[state.ledgers.length % icons.length];
 
   const renderList = () => {
+    // 各账本账单数
+    const counts = {};
+    state.txCache.forEach((t) => { const k = t.bookId || ''; counts[k] = (counts[k] || 0) + 1; });
     body.innerHTML = `
       <div class="book-list">
         ${state.ledgers.map((b) => `
           <button class="book-item ${b.id === curId ? 'active' : ''}" data-id="${b.id}">
-            <span class="book-ico" style="background:${(b.color || '#10b981')}22">${b.icon}</span>
-            <span class="book-name">${esc(b.name)}</span>
+            <span class="book-ico" style="background:${(b.color || '#10b981')}">${b.icon}</span>
+            <span class="book-name">
+              <span class="bn-title">${esc(b.name)}</span>
+              <span class="bn-sub">${counts[b.id] || 0} 笔账单</span>
+            </span>
             ${b.id === curId ? '<span class="book-check">✓</span>' : ''}
           </button>`).join('')}
       </div>
       <div class="book-add">
         <div class="book-add-ico" data-icon>${icon}</div>
         <input class="input" id="new-book-name" placeholder="新账本名称" maxlength="12">
-        <button class="btn" id="new-book-btn" style="flex:0 0 auto">＋ 新建</button>
+        <button class="btn book-add-btn" id="new-book-btn">新建</button>
       </div>
     `;
 
