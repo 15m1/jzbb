@@ -2,7 +2,7 @@
 import * as db from './db.js';
 import * as store from './store.js';
 import { ensureDefaults } from './defaults.js';
-import { fmtMoney, todayStr, nowTime, uid, pad, parseDate, currentMonth, monthOf, fmtMonthZh, fmtDateZh, fmtDateShort, weekdayZh, sanitizeMoney, getRecentCatIds, touchRecentCat } from './util.js';
+import { fmtMoney, todayStr, nowTime, uid, pad, parseDate, currentMonth, monthOf, fmtMonthZh, fmtDateZh, fmtDateShort, weekdayZh, sanitizeMoney, getRecentCatIds, touchRecentCat, esc } from './util.js';
 import * as charts from './charts.js';
 import { applyAll, watchSystemTheme } from './settings.js';
 import { renderHome } from './views/home.js';
@@ -122,7 +122,7 @@ export function renderBookSwitch() {
   const book = state.ledgers.find((b) => b.id === getCurrentBookId()) || state.ledgers[0];
   box.innerHTML = `
     <button class="book-chip" id="book-chip">
-      <span>${book ? book.icon + ' ' + book.name : '📒 账本'}</span>
+      <span>${book ? esc(book.icon + ' ' + book.name) : '📒 账本'}</span>
       <span class="book-caret">▾</span>
     </button>`;
   document.getElementById('book-chip').addEventListener('click', openBookSwitcher);
@@ -141,7 +141,7 @@ function openBookSwitcher() {
         ${state.ledgers.map((b) => `
           <button class="book-item ${b.id === curId ? 'active' : ''}" data-id="${b.id}">
             <span class="book-ico" style="background:${(b.color || '#10b981')}22">${b.icon}</span>
-            <span class="book-name">${b.name}</span>
+            <span class="book-name">${esc(b.name)}</span>
             ${b.id === curId ? '<span class="book-check">✓</span>' : ''}
           </button>`).join('')}
       </div>
@@ -333,12 +333,12 @@ function buildRecordForm(editTx, template) {
 
       <div class="field">
         <label>备注</label>
-        <textarea id="f-note" placeholder="添加备注…">${note}</textarea>
+        <textarea id="f-note" placeholder="添加备注…">${esc(note)}</textarea>
       </div>
 
       <div class="field">
         <label>标签 <small style="font-weight:400;color:var(--text-3)">用空格或逗号分隔，如：午餐 外卖</small></label>
-        <input class="input" id="f-tags" placeholder="添加标签…" value="${tags.join(' ')}">
+        <input class="input" id="f-tags" placeholder="添加标签…" value="${esc(tags.join(' '))}">
       </div>
       ${type !== 'transfer' ? `
       <button class="btn ghost btn-save-template" id="btn-template" style="margin-top:4px">☆ 存为记账模板</button>` : ''}
@@ -478,7 +478,7 @@ function buildRecordForm(editTx, template) {
           <label>分类</label>
           <button class="cat-entry" id="cat-entry">
             <span class="ce-ico" style="background:${selColor}22">${selIcon}</span>
-            <span class="ce-name">${selName}</span>
+            <span class="ce-name">${esc(selName)}</span>
             <span class="ce-caret">›</span>
           </button>
         </div>`;
@@ -497,7 +497,7 @@ function buildRecordForm(editTx, template) {
 
     // 账户区
     const acctRow = document.getElementById('acct-row');
-    const accOpts = state.accounts.map((a) => `<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+    const accOpts = state.accounts.map((a) => `<option value="${esc(a.id)}">${a.icon} ${esc(a.name)}</option>`).join('');
     const renderAccountEntry = (id, selectId, label) => {
       const acc = state.accounts.find((a) => a.id === id) || state.accounts[0] || { icon: '💳', name: '默认账户' };
       return `
@@ -505,7 +505,7 @@ function buildRecordForm(editTx, template) {
           <label>${label}</label>
           <div class="ac-entry">
             <span class="ae-ico" id="${selectId}-ico">${acc.icon}</span>
-            <span class="ae-name" id="${selectId}-name">${acc.name}</span>
+            <span class="ae-name" id="${selectId}-name">${esc(acc.name)}</span>
             <span class="ae-caret">›</span>
             <select id="${selectId}">${accOpts}</select>
           </div>
@@ -545,7 +545,7 @@ function buildRecordForm(editTx, template) {
           <label>账户</label>
           <div class="ac-entry">
             <span class="ae-ico" id="f-account-ico">${(state.accounts.find((a) => a.id === accountId) || state.accounts[0] || { icon: '💳' }).icon}</span>
-            <span class="ae-name" id="f-account-name">${(state.accounts.find((a) => a.id === accountId) || state.accounts[0] || { name: '默认账户' }).name}</span>
+            <span class="ae-name" id="f-account-name">${esc((state.accounts.find((a) => a.id === accountId) || state.accounts[0] || { name: '默认账户' }).name)}</span>
             <span class="ae-caret">›</span>
             <select id="f-account">${accOpts}</select>
           </div>
@@ -672,7 +672,7 @@ function buildCatPicker() {
           ${recentCats.length ? recentCats.map((s) => `
             <div class="cp-cell ${s.id === sel ? 'selected' : ''}" data-cat="${s.id}">
               <span class="cp-ico" style="background:${s.color}22">${s.icon}</span>
-              <span class="cp-name">${s.name}</span>
+              <span class="cp-name">${esc(s.name)}</span>
             </div>`).join('') : '<div class="cp-empty">暂无最近使用</div>'}
         </div>`;
     } else {
@@ -681,17 +681,17 @@ function buildCatPicker() {
       rightHtml = curParent ? `
         <div class="cp-right-head">
           <span class="crh-ico" style="background:${curParent.color}22">${curParent.icon}</span>
-          <span class="crh-name">${curParent.name}</span>
+          <span class="crh-name">${esc(curParent.name)}</span>
         </div>
         <div class="cp-grid">
           <div class="cp-cell ${sel === curParent.id ? 'selected' : ''}" data-cat="${curParent.id}">
             <span class="cp-ico" style="background:${curParent.color}22">${curParent.icon}</span>
-            <span class="cp-name">${curParent.name}</span>
+            <span class="cp-name">${esc(curParent.name)}</span>
           </div>
           ${subs.map((s) => `
             <div class="cp-cell ${s.id === sel ? 'selected' : ''}" data-cat="${s.id}">
               <span class="cp-ico" style="background:${s.color}22">${s.icon}</span>
-              <span class="cp-name">${s.name}</span>
+              <span class="cp-name">${esc(s.name)}</span>
             </div>`).join('')}
         </div>` : '<div class="cp-empty">暂无分类</div>';
     }
@@ -717,7 +717,7 @@ function buildCatPicker() {
   // 构建初始骨架
   const parentListHtml = parents.map((p) => `
     <div class="cp-parent" data-parent="${p.id}">
-      <span class="cpp-name">${p.name}</span>
+      <span class="cpp-name">${esc(p.name)}</span>
     </div>`).join('');
 
   body.innerHTML = `
@@ -804,7 +804,7 @@ function buildCatManager() {
       ? state.categories.filter((c) => c.type === type && c.parentId === viewParentId)
       : state.categories.filter((c) => c.type === type && !c.parentId);
     const listLabel = isViewingSub
-      ? `「${(state.categories.find((c) => c.id === viewParentId) || {}).name || ''}」下的二级分类`
+      ? `「${esc((state.categories.find((c) => c.id === viewParentId) || {}).name || '')}」下的二级分类`
       : '一级分类';
 
     const icons = ['🍜','🚌','🛍️','🏠','🎮','💊','📚','🎁','📱','✈️','💰','🏆','📈','💼','🧧','🐱','🐶','👶','💄','📦','⚽','🎬','🎵','☕','🚕','🧾','💡','🚿','🧺','🎓'];
@@ -819,10 +819,10 @@ function buildCatManager() {
       <div class="field">
         <label>${isViewingSub ? '新增二级分类' : '新增/编辑一级分类'}</label>
         <div class="select-row">
-          <input class="input" id="cm-name" placeholder="分类名称" value="${catManageState.name}">
+          <input class="input" id="cm-name" placeholder="分类名称" value="${esc(catManageState.name)}">
           <button class="btn" style="flex:0 0 auto;width:80px" id="cm-save">${catManageState.editingId ? '更新' : '添加'}</button>
         </div>
-        ${isViewingSub ? `<div class="hint" style="margin-top:6px">将添加到 「${(state.categories.find((c) => c.id === viewParentId) || {}).name}」</div>` : ''}
+        ${isViewingSub ? `<div class="hint" style="margin-top:6px">将添加到 「${esc((state.categories.find((c) => c.id === viewParentId) || {}).name || '')}」</div>` : ''}
       </div>
 
       <div class="field">
@@ -842,7 +842,7 @@ function buildCatManager() {
           return `
             <div class="cat-cell" data-edit="${c.id}">
               <span class="c-ico" style="background:${c.color}22">${c.icon}</span>
-              <span class="c-name">${c.name}</span>
+              <span class="c-name">${esc(c.name)}</span>
               ${hasChildren ? '<span class="c-name" style="color:var(--text-3)">›</span>' : ''}
             </div>`;
         }).join('')}

@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 import { state, currentCatMap, currentAccountMap, bookTx } from '../app.js';
 import { charts } from '../app.js';
-import { fmtMoney, pad, parseDate, monthOf, fmtMonthZh, WEEKDAYS_CN } from '../util.js';
+import { fmtMoney, pad, parseDate, monthOf, fmtMonthZh, WEEKDAYS_CN, esc } from '../util.js';
 
 let statsType = 'expense';
 let statsView = 'category'; // category | trend | account | weekday | tag | report
@@ -244,7 +244,7 @@ function renderCategory() {
         const cls = diffPct > 0 ? 'up' : diffPct < 0 ? 'down' : '';
         return `<div class="tx-item" style="padding:9px 0">
           <span class="tx-cat-ico" style="background:${d.color}22">${d.icon}</span>
-          <div class="tx-main"><div class="tx-name">${d.label}</div><div class="tx-note">上月 ${fmtMoney(prevV)}</div></div>
+          <div class="tx-main"><div class="tx-name">${esc(d.label)}</div><div class="tx-note">上月 ${fmtMoney(prevV)}</div></div>
           <div style="text-align:right"><div class="tx-amount ${statsType === 'expense' ? 'expense' : 'income'}">${fmtMoney(curV)}</div><div style="font-size:11px;color:${cls === 'up' ? 'var(--danger)' : cls === 'down' ? 'var(--income)' : 'var(--text-3)'}">${arrow} ${Math.abs(diffPct).toFixed(0)}%</div></div>
         </div>`;
       }).join('')}
@@ -262,7 +262,7 @@ function renderCategory() {
         const c = catMap[t.categoryId];
         return `<div class="tx-item" style="padding:9px 0">
           <span class="tx-cat-ico" style="background:${(c ? c.color : '#9ca3af')}22">${c ? c.icon : '📦'}</span>
-          <div class="tx-main"><div class="tx-name">${c ? c.name : '未分类'}</div><div class="tx-note">${t.note || ''} ${t.date || ''}</div></div>
+          <div class="tx-main"><div class="tx-name">${c ? esc(c.name) : '未分类'}</div><div class="tx-note">${esc(t.note || '')} ${t.date || ''}</div></div>
           <div class="tx-amount expense">${fmtMoney(t.amount)}</div>
         </div>`;
       }).join('')}</div>
@@ -281,7 +281,7 @@ function renderCategory() {
         const pct = total > 0 ? Math.round((d.value / total) * 100) : 0;
         return `<div class="tx-item" style="padding:9px 0">
           <span class="tx-cat-ico" style="background:${d.color}22">${d.icon}</span>
-          <div class="tx-main"><div class="tx-name">${d.label}</div></div>
+          <div class="tx-main"><div class="tx-name">${esc(d.label)}</div></div>
           <div style="text-align:right"><div class="tx-amount ${statsType === 'expense' ? 'expense' : 'income'}">${fmtMoney(d.value)}</div><div style="font-size:11px;color:#9ca3af">${pct}%</div></div>
         </div>`;
       }).join('')}
@@ -389,7 +389,7 @@ function renderAccount() {
       <div class="card-title">账户明细</div>
       ${accounts.map((a) => `<div class="tx-item" style="padding:9px 0">
         <span class="tx-cat-ico" style="background:${a.color}22">${a.icon}</span>
-        <div class="tx-main"><div class="tx-name">${a.name}</div></div>
+        <div class="tx-main"><div class="tx-name">${esc(a.name)}</div></div>
         <div class="tx-amount income">${fmtMoney(net[a.id] || 0)}</div>
       </div>`).join('')}
     </div>
@@ -437,7 +437,7 @@ function renderTag() {
         const pct = total > 0 ? Math.round((agg[k] / total) * 100) : 0;
         return `<div class="tx-item" style="padding:9px 0">
           <span class="tx-cat-ico" style="background:${colorOf(i)}22">#</span>
-          <div class="tx-main"><div class="tx-name">${k}</div><div class="tx-note">${count[k]} 笔</div></div>
+          <div class="tx-main"><div class="tx-name">${esc(k)}</div><div class="tx-note">${count[k]} 笔</div></div>
           <div style="text-align:right"><div class="tx-amount ${statsType}">${fmtMoney(agg[k])}</div><div style="font-size:11px;color:var(--text-3)">${pct}%</div></div>
         </div>`;
       }).join('')}

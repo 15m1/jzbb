@@ -1,7 +1,7 @@
 // 我的：账户管理、预算管理、周期账单、数据备份、关于
 import * as store from '../store.js';
 import { state, refreshData, toast, uid, openCategoryManagerPublic, openRecordWithTemplate, switchTab, install, setCurrentBook, renderBookSwitch, getCurrentBookId, currentBookName } from '../app.js';
-import { fmtMoney, monthOf, currentMonth, fmtMonthZh, pad, parseDate, weekdayZh, todayStr } from '../util.js';
+import { fmtMoney, monthOf, currentMonth, fmtMonthZh, pad, parseDate, weekdayZh, todayStr, esc } from '../util.js';
 import { getSettings, saveSettings, applyTheme, applyBackground, isDark } from '../settings.js';
 
 export async function renderMore() {
@@ -74,7 +74,7 @@ export function openLedgersManager() {
           <div class="tx-item" style="padding:10px 2px">
             <span class="tx-cat-ico" style="background:${(b.color || '#10b981')}22">${b.icon}</span>
             <div class="tx-main">
-              <div class="tx-name">${b.name}</div>
+              <div class="tx-name">${esc(b.name)}</div>
               <div class="tx-note">${counts[b.id] || 0} 笔账单</div>
             </div>
             <div class="tx-actions">
@@ -138,7 +138,7 @@ function showBookForm(book) {
   const colors = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
   sheetTitle.textContent = book ? '编辑账本' : '新建账本';
   sheetBody.innerHTML = `
-    <div class="field"><label>账本名称</label><input class="input" id="b-name" maxlength="12" value="${book ? book.name : ''}" placeholder="如：个人账本"></div>
+    <div class="field"><label>账本名称</label><input class="input" id="b-name" maxlength="12" value="${book ? esc(book.name) : ''}" placeholder="如：个人账本"></div>
     <div class="field"><label>图标</label>
       <div class="cat-grid" id="b-icons">${icons.map((ic) => `<div class="cat-cell ${book && book.icon === ic ? 'active' : ''}" data-ic="${ic}"><span class="c-ico">${ic}</span></div>`).join('')}</div>
     </div>
@@ -189,8 +189,8 @@ async function renderTemplates() {
     return `<div class="tx-item" style="padding:10px 2px" data-tplid="${tp.id}">
       <span class="tx-cat-ico" style="background:${(cat ? cat.color : '#10b981')}22">${tp.icon || (cat ? cat.icon : '📦')}</span>
       <div class="tx-main">
-        <div class="tx-name">${tp.name}</div>
-        <div class="tx-note">${acc ? acc.name : ''}${cat ? ' · ' + cat.name : ''}${tp.note ? ' · ' + tp.note : ''}</div>
+        <div class="tx-name">${esc(tp.name)}</div>
+      <div class="tx-note">${esc(acc ? acc.name : '')}${cat ? ' · ' + esc(cat.name) : ''}${tp.note ? ' · ' + esc(tp.note) : ''}</div>
       </div>
       <div class="tx-actions">
         <button class="icon-btn" data-edit="tp:${tp.id}">✏️</button>
@@ -265,12 +265,12 @@ function showTemplateForm(tpl) {
     <div class="field"><label>模板名称</label><input class="input" id="t-name" value="${tpl ? tpl.name : ''}" placeholder="如：早餐"></div>
     <div class="field"><label>金额（¥）</label><input class="input" id="t-amount" type="tel" inputmode="decimal" value="${tpl ? tpl.amount : ''}" placeholder="0.00"></div>
     <div class="field"><label>分类</label>
-      <select id="t-cat">${cats.filter(c => c.type === type).map(c => `<option value="${c.id}" ${tpl && tpl.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}</select>
+      <select id="t-cat">${cats.filter(c => c.type === type).map(c => `<option value="${esc(c.id)}" ${tpl && tpl.categoryId === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select>
     </div>
     <div class="field"><label>账户</label>
-      <select id="t-account">${state.accounts.map(a => `<option value="${a.id}" ${tpl && tpl.accountId === a.id ? 'selected' : ''}>${a.icon} ${a.name}</option>`).join('')}</select>
+      <select id="t-account">${state.accounts.map(a => `<option value="${esc(a.id)}" ${tpl && tpl.accountId === a.id ? 'selected' : ''}>${a.icon} ${esc(a.name)}</option>`).join('')}</select>
     </div>
-    <div class="field"><label>备注</label><input class="input" id="t-note" value="${tpl ? (tpl.note || '') : ''}" placeholder="可选"></div>
+    <div class="field"><label>备注</label><input class="input" id="t-note" value="${tpl ? esc(tpl.note || '') : ''}" placeholder="可选"></div>
     <button class="btn" id="t-save">保存</button>
   `;
 
@@ -339,7 +339,7 @@ async function renderAccounts() {
       <div class="tx-item" style="padding:12px 4px" data-id="${a.id}">
         <span class="tx-cat-ico" style="background:${a.color}22">${a.icon}</span>
         <div class="tx-main">
-          <div class="tx-name">${a.name}</div>
+          <div class="tx-name">${esc(a.name)}</div>
           <div class="tx-note">${a.type === 'cash' ? '现金' : a.type === 'bank' ? '银行卡' : '电子钱包'}</div>
         </div>
         <div class="tx-actions">
@@ -379,7 +379,7 @@ function showAccountForm(acc) {
   const sheetTitle = document.getElementById('record-title');
   sheetTitle.textContent = acc ? '编辑账户' : '添加账户';
   sheetBody.innerHTML = `
-    <div class="field"><label>账户名称</label><input class="input" id="a-name" value="${acc ? acc.name : ''}" placeholder="如：现金、银行卡"></div>
+    <div class="field"><label>账户名称</label><input class="input" id="a-name" value="${acc ? esc(acc.name) : ''}" placeholder="如：现金、银行卡"></div>
     <div class="field"><label>类型</label>
       <select id="a-type">
         <option value="cash" ${acc && acc.type === 'cash' ? 'selected' : ''}>现金</option>
@@ -457,7 +457,7 @@ async function renderBudgets() {
     return `<div class="card">
       <div class="tx-item" style="padding:6px 0">
         <span class="tx-cat-ico" style="background:#10b98122">${icon}</span>
-        <div class="tx-main"><div class="tx-name">${name}</div></div>
+        <div class="tx-main"><div class="tx-name">${esc(name)}</div></div>
         <div class="tx-actions">
           <button class="icon-btn" data-editbudget="${b.id}">✏️</button>
           <button class="icon-btn" data-delbudget="${b.id}">🗑️</button>
@@ -554,7 +554,7 @@ async function renderRecurring() {
         <div class="tx-item" style="padding:6px 0">
           <span class="tx-cat-ico" style="background:${(cat ? cat.color : '#8b5cf6')}22">${cat ? cat.icon : '🔁'}</span>
           <div class="tx-main">
-            <div class="tx-name">${r.note || (cat ? cat.name : '周期账单')} · ${freqName}</div>
+            <div class="tx-name">${esc(r.note || (cat ? cat.name : '周期账单'))} · ${freqName}</div>
             <div class="tx-note">下次：${r.nextDate || '未设置'} ${r.type === 'income' ? '收入' : r.type === 'expense' ? '支出' : ''}</div>
           </div>
           <div class="tx-amount ${r.type}">${r.type === 'income' ? '+' : r.type === 'expense' ? '-' : ''}${fmtMoney(r.amount)}</div>
@@ -616,7 +616,7 @@ function showRecurringForm(r) {
       <option value="yearly" ${r && r.freq === 'yearly' ? 'selected' : ''}>每年</option>
     </select></div>
     <div class="field"><label>下次生成日期</label><input class="input" type="date" id="r-next" value="${r ? r.nextDate : todayStr()}"></div>
-    <div class="field"><label>备注</label><input class="input" id="r-note" value="${r ? r.note || '' : ''}" placeholder="如：每月房租"></div>
+    <div class="field"><label>备注</label><input class="input" id="r-note" value="${r ? esc(r.note || '') : ''}" placeholder="如：每月房租"></div>
     <button class="btn" id="r-save">保存</button>
   `;
   overlay.hidden = false;
@@ -819,6 +819,12 @@ function renderBackup() {
   bindBack();
 }
 
+// 防 CSV 公式注入：以 = + - @ 开头的文本字段加 ' 前缀，避免在 Excel 中被当公式执行
+const csvCell = (s) => {
+  const v = String(s ?? '');
+  return /^[=+\-@]/.test(v) ? "'" + v : v;
+};
+
 function exportCSV() {
   const catMap = state.categories;
   const accMap = state.accounts;
@@ -830,7 +836,7 @@ function exportCSV() {
     const typeName = t.type === 'income' ? '收入' : t.type === 'expense' ? '支出' : '转账';
     const sign = t.type === 'income' ? '' : '-';
     const tags = (t.tags || []).join(' ');
-    rows.push([t.date, t.time || '', typeName, cat, acc, sign + t.amount, (t.note || '').replace(/,/g, '，'), (tags || '').replace(/,/g, '，')]);
+    rows.push([t.date, t.time || '', typeName, csvCell(cat), csvCell(acc), sign + t.amount, csvCell((t.note || '').replace(/,/g, '，')), csvCell((tags || '').replace(/,/g, '，'))]);
   });
   return rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
 }

@@ -1,7 +1,7 @@
 // 账单列表：按月查看，分组，编辑删除
 import * as store from '../store.js';
 import { state, refreshData, openRecord, toast, currentAccountMap, currentCatMap, getCurrentBookId, openImageViewer } from '../app.js';
-import { fmtMoney, fmtDateZh, fmtDateShort, weekdayZh, pad, parseDate, monthOf, fmtMonthZh, debounce } from '../util.js';
+import { fmtMoney, fmtDateZh, fmtDateShort, weekdayZh, pad, parseDate, monthOf, fmtMonthZh, debounce, esc } from '../util.js';
 
 let listMonth = (() => monthOf(new Date()))();
 // 时间范围：month | 3m | year | all | custom
@@ -59,14 +59,15 @@ export async function renderList() {
   const hasFilter = filter.keyword || filter.type || filter.categoryId || filter.accountId || filter.tag || filter.min !== '' || filter.max !== '';
 
   // 分类/账户筛选选项
-  const catOpts = state.categories.map((c) => `<option value="${c.id}" ${filter.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('');
-  const accOpts = state.accounts.map((a) => `<option value="${a.id}" ${filter.accountId === a.id ? 'selected' : ''}>${a.icon} ${a.name}</option>`).join('');
+  const catOpts = state.categories.map((c) => `<option value="${esc(c.id)}" ${filter.categoryId === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('');
+  const accOpts = state.accounts.map((a) => `<option value="${esc(a.id)}" ${filter.accountId === a.id ? 'selected' : ''}>${a.icon} ${esc(a.name)}</option>`).join('');
 
-  const tagHtml = (t) => (t.tags && t.tags.length ? ' ' + t.tags.map((x) => `<span class="tx-tag">#${x}</span>`).join('') : '');
+  const tagHtml = (t) => (t.tags && t.tags.length ? ' ' + t.tags.map((x) => `<span class="tx-tag">#${esc(x)}</span>`).join('') : '');
   const attachHtml = (t) => (t.attach ? `<button class="tx-attach" data-attach="${t.id}">🖼️</button>` : '');
   const itemHtml = (t) => {
     const cat = t.type === 'transfer' ? null : catMap[t.categoryId];
-    const label = t.type === 'transfer' ? `转账 ${accMap[t.accountId]?.name || ''}→${accMap[t.toAccountId]?.name || ''}` : cat ? cat.name : '未分类';
+    const accName = (id) => (accMap[id] ? accMap[id].name : '');
+    const label = t.type === 'transfer' ? `转账 ${esc(accName(t.accountId))}→${esc(accName(t.toAccountId))}` : esc(cat ? cat.name : '未分类');
     const ico = t.type === 'transfer' ? '🔄' : (cat ? cat.icon : '📦');
     const color = t.type === 'transfer' ? '#6b7280' : (cat ? cat.color : '#9ca3af');
     const cls = t.type;
@@ -77,7 +78,7 @@ export async function renderList() {
         <span class="tx-cat-ico" style="background:${color}22">${ico}</span>
         <div class="tx-main">
           <div class="tx-name">${label}</div>
-          <div class="tx-note">${t.note || (t.time ? t.time : (accMap[t.accountId]?.name || ''))}${tagHtml(t)}</div>
+          <div class="tx-note">${esc(t.note || (t.time ? t.time : accName(t.accountId)))}${tagHtml(t)}</div>
         </div>
         ${attachHtml(t)}
         <div class="tx-actions">

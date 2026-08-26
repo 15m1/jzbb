@@ -89,6 +89,9 @@ export const debounce = (fn, ms = 300) => {
   };
 };
 
+// HTML 转义：所有用户可控文本进入 innerHTML 前必须经过此函数，防 XSS 注入
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 // ---------- 最近使用分类（localStorage 持久化） ----------
 const REC_KEY = 'jizhang_recent_cats';
 // 读取最近使用分类：{ type: [categoryId, ...] }，最新在前
