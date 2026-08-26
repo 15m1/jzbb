@@ -1,6 +1,6 @@
 // 我的：账户管理、预算管理、周期账单、数据备份、关于
 import * as store from '../store.js';
-import { state, refreshData, toast, uid, openCategoryManagerPublic, openRecordWithTemplate, switchTab } from '../app.js';
+import { state, refreshData, toast, uid, openCategoryManagerPublic, openRecordWithTemplate, switchTab, install } from '../app.js';
 import { fmtMoney, monthOf, currentMonth, fmtMonthZh, pad, parseDate, weekdayZh, todayStr } from '../util.js';
 
 export async function renderMore() {
@@ -621,7 +621,21 @@ function renderAbout() {
     </div>
     <div class="hint" style="text-align:center;padding:16px">所有数据仅保存在本机浏览器中<br>不连接服务器，不上传任何内容</div>
   `;
-  content.querySelector('[data-about="addhome"]').addEventListener('click', () => {
+  content.querySelector('[data-about="addhome"]').addEventListener('click', async () => {
+    // 浏览器支持安装（Android/桌面 Chrome）：直接弹出系统安装确认框
+    if (install.deferredPrompt) {
+      install.deferredPrompt.prompt();
+      await install.deferredPrompt.userChoice;
+      install.deferredPrompt = null;
+      toast('安装成功，应用已添加到主屏幕');
+      return;
+    }
+    // iOS Safari 没有安装事件，只能手动操作
+    if (install.isIOS) {
+      toast('点浏览器底部的「分享」→「添加到主屏幕」即可');
+      return;
+    }
+    // 其他情况（已安装、或浏览器不支持）给出通用指引
     toast('在浏览器菜单中找到「添加到主屏幕」或「安装应用」即可');
   });
   bindBack();
