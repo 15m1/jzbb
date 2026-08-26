@@ -278,7 +278,7 @@ function buildRecordForm(editTx, template) {
   let categoryId = editTx ? editTx.categoryId : template ? template.categoryId : null;
   currentRecordCat = categoryId;
   let parentNavId = ''; // 当前展示二级分类时所属的一级分类 id（仅导航用）
-  let accountId = editTx ? editTx.accountId : (state.accounts[0] ? state.accounts[0].id : 'default');
+  let accountId = editTx ? editTx.accountId : template ? (template.accountId || (state.accounts[0] ? state.accounts[0].id : 'default')) : (state.accounts[0] ? state.accounts[0].id : 'default');
   let toAccountId = editTx ? (editTx.toAccountId || '') : '';
   let date = editTx ? editTx.date : todayStr();
   let time = editTx ? (editTx.time || nowTime()) : nowTime();
@@ -426,6 +426,7 @@ function buildRecordForm(editTx, template) {
         const activeCat = document.querySelector('#cat-area .cat-cell.active');
         const cid = activeCat ? activeCat.dataset.id : null;
         const name = (document.getElementById('f-note') ? document.getElementById('f-note').value.trim() : '') || '快捷账单';
+        const fAcc = document.getElementById('f-account');
         const tpl = {
           id: uid(),
           name,
@@ -433,6 +434,7 @@ function buildRecordForm(editTx, template) {
           type,
           amount: Math.round(amt * 100) / 100,
           categoryId: cid,
+          accountId: fAcc ? fAcc.value : (state.accounts[0] ? state.accounts[0].id : ''),
           note: (document.getElementById('f-note') ? document.getElementById('f-note').value.trim() : ''),
           sort: 999,
         };

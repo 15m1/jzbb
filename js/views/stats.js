@@ -479,8 +479,8 @@ async function renderReport() {
 
   const maxExp = monthly.reduce((best, m, i) => (m.expense > monthly[best].expense ? i : best), 0);
   const maxInc = monthly.reduce((best, m, i) => (m.income > monthly[best].income ? i : best), 0);
-  const maxExpMonth = monthly[maxExp].expense > 0 ? `${monthly[maxExp].ym.slice(5)}月` : '—';
-  const maxIncMonth = monthly[maxInc].income > 0 ? `${monthly[maxInc].ym.slice(5)}月` : '—';
+  const maxExpMonth = monthly[maxExp].expense > 0 ? `${Number(monthly[maxExp].ym.slice(5))}月` : '—';
+  const maxIncMonth = monthly[maxInc].income > 0 ? `${Number(monthly[maxInc].ym.slice(5))}月` : '—';
 
   // 预算执行：该年各月总预算 vs 实际支出
   const budgets = await store.listBudgets();

@@ -132,13 +132,15 @@ export function lineChart(container, points, opts = {}) {
   container.appendChild(svg);
 }
 
-// 柱状图 data: [{label, value, color?}]
+// 柱状图 data: [{label, value, color?}]，支持正负值（0 为基准线）
 export function barChart(container, data, opts = {}) {
   const { height = 200, showValue = false } = opts;
   container.innerHTML = '';
   const W = 560, H = height;
   const padX = 14, padTop = showValue ? 26 : 14, padBottom = 26;
   const maxV = Math.max(...data.map((d) => d.value), 1);
+  const minV = Math.min(...data.map((d) => d.value), 0);
+  const range = (maxV - minV) || 1;
   const innerW = W - padX * 2;
   const innerH = H - padTop - padBottom;
   const n = data.length;
@@ -146,10 +148,18 @@ export function barChart(container, data, opts = {}) {
   const barW = Math.min(slot * 0.6, 48);
 
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', preserveAspectRatio: 'none' });
+  // 0 基准线位置
+  const yBase = padTop + innerH - ((0 - minV) / range) * innerH;
   data.forEach((d, i) => {
-    const h = (d.value / maxV) * innerH;
     const x = padX + i * slot + (slot - barW) / 2;
-    const y = padTop + innerH - h;
+    let y = yBase, h = 0;
+    if (d.value >= 0) {
+      h = (d.value / range) * innerH;
+      y = yBase - h;
+    } else {
+      h = (-d.value / range) * innerH;
+      y = yBase;
+    }
     const rect = el('rect', { x, y, width: barW, height: h || 1, rx: 6, fill: d.color || '#3b82f6' }, svg);
     if (d.value > 0) {
       rect.style.opacity = '0';
@@ -160,9 +170,14 @@ export function barChart(container, data, opts = {}) {
     if (showValue && d.value > 0) {
       const t = el('text', { x: x + barW / 2, y: y - 6, 'text-anchor': 'middle', class: 'axis-label' }, svg);
       t.textContent = d.value >= 10000 ? (d.value / 10000).toFixed(1) + 'w' : String(d.value);
+    } else if (showValue && d.value < 0) {
+      const t = el('text', { x: x + barW / 2, y: y + h + 14, 'text-anchor': 'middle', class: 'axis-label' }, svg);
+      t.textContent = d.value <= -10000 ? (d.value / 10000).toFixed(1) + 'w' : String(d.value);
     }
     const lt = el('text', { x: x + barW / 2, y: H - 8, 'text-anchor': 'middle', class: 'axis-label' }, svg);
     lt.textContent = d.label;
   });
+  // 基准虚线
+  el('line', { x1: padX, y1: yBase, x2: W - padX, y2: yBase, stroke: '#9ca3af', 'stroke-width': 1, 'stroke-dasharray': '3 3', opacity: '0.4' }, svg);
   container.appendChild(svg);
 }
