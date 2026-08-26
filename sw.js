@@ -1,5 +1,5 @@
 // 记账本 Service Worker —— 离线缓存，数据仍存本机，无网络请求外发
-const CACHE_NAME = 'jizhang-v17';
+const CACHE_NAME = 'jizhang-v18';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,9 @@ const ASSETS = [
   './js/defaults.js',
   './js/util.js',
   './js/charts.js',
+  './js/settings.js',
+  './js/mimo.js',
+  './js/importer.js',
   './js/views/home.js',
   './js/views/list.js',
   './js/views/stats.js',
@@ -48,14 +51,14 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(new Response('', { status: 404 }));
     return;
   }
+  // 网络优先：确保每次拿到最新版本，避免旧缓存混搭；离线时回退缓存
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-        return res;
-      }).catch(() => caches.match('./index.html'));
-    })
+    fetch(req).then((res) => {
+      const clone = res.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+      return res;
+    }).catch(() =>
+      caches.match(req).then((cached) => cached || caches.match('./index.html'))
+    )
   );
 });
