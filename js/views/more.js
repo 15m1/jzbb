@@ -249,7 +249,7 @@ async function renderTemplates() {
   bindBack();
 }
 
-function showTemplateForm(tpl) {
+export function showTemplateForm(tpl) {
   const overlay = document.getElementById('record-overlay');
   const sheetBody = document.getElementById('record-body');
   const sheetTitle = document.getElementById('record-title');

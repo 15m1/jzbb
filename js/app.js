@@ -223,6 +223,33 @@ document.getElementById('imgviewer-overlay').addEventListener('click', (e) => {
   if (e.target === document.getElementById('imgviewer-overlay')) closeImageViewer();
 });
 
+// ---------- 通用操作菜单 ----------
+function closeActionMenu() {
+  document.getElementById('action-overlay').hidden = true;
+  document.body.style.overflow = '';
+}
+document.getElementById('action-close').addEventListener('click', closeActionMenu);
+document.getElementById('action-overlay').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('action-overlay')) closeActionMenu();
+});
+export function openActionMenu({ title = '', items = [] }) {
+  const overlay = document.getElementById('action-overlay');
+  const titleEl = document.getElementById('action-title');
+  const body = document.getElementById('action-body');
+  titleEl.textContent = title;
+  body.innerHTML = `<div class="action-menu">${items.map((it) =>
+    `<button class="action-item ${it.danger ? 'danger' : ''}" data-k="${it.key}">${it.icon || ''} ${esc(it.label)}</button>`).join('')}</div>`;
+  body.querySelectorAll('.action-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      closeActionMenu();
+      const it = items.find((x) => x.key === btn.dataset.k);
+      if (it && it.onTap) it.onTap();
+    });
+  });
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
 // ---------- Toast ----------
 let toastTimer;
 export function toast(msg) {

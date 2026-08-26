@@ -273,6 +273,18 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
 }
 .book-caret { color: var(--text-3); font-size: 11px; }
 
+/* ---------- 通用操作菜单 ---------- */
+.action-menu { display: flex; flex-direction: column; gap: 6px; }
+.action-item {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 14px; border-radius: 12px;
+  background: var(--bg); font-size: 15px; font-weight: 600;
+  text-align: left;
+}
+.action-item:active { opacity: .75; }
+.action-item.danger { color: var(--danger); }
+.action-title { font-size: 13px; color: var(--text-3); }
+
 .type-switch {
   display: flex; background: var(--bg); border-radius: 12px; padding: 4px; margin-bottom: 16px;
 }

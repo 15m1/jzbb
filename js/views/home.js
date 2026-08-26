@@ -1,6 +1,7 @@
 // 首页：总览 + 快捷记账 + 今日/最近账单
 import * as store from '../store.js';
-import { state, refreshData, switchTab, openRecord, openRecordWithTemplate, toast, currentAccountMap, currentCatMap, install, renderInstallHookInto, getCurrentBookId, openImageViewer } from '../app.js';
+import { state, refreshData, switchTab, openRecord, openRecordWithTemplate, toast, currentAccountMap, currentCatMap, install, renderInstallHookInto, getCurrentBookId, openImageViewer, openActionMenu } from '../app.js';
+import { showTemplateForm } from './more.js';
 import { fmtMoney, todayStr, fmtDateShort, weekdayZh, monthOf, esc } from '../util.js';
 
 export async function renderHome() {
@@ -52,6 +53,10 @@ export async function renderHome() {
           <div class="tx-note">${esc(t.note || (accMap[t.accountId]?.name || ''))}${tagHtml(t)}</div>
         </div>
         ${attachHtml(t)}
+        <div class="tx-actions">
+          <button class="icon-btn" data-edit="${t.id}">✏️</button>
+          <button class="icon-btn" data-del="${t.id}">🗑️</button>
+        </div>
         <div class="tx-amount ${cls}">${amt}</div>
       </div>`;
   };
@@ -111,12 +116,12 @@ export async function renderHome() {
 
     ${state.templates.length ? `
     <div class="card">
-      <div class="card-title">常用模板 <small>点一下快速记账</small></div>
+      <div class="card-title">常用模板 <small>点一下记账 · 长按管理</small></div>
       <div class="tpl-grid">
         ${state.templates.slice(0, 8).map((tp) => `
           <button class="tpl-cell" data-tpl="${tp.id}">
             <span class="tpl-ico">${tp.icon}</span>
-            <span class="tpl-name">${tp.name}</span>
+            <span class="tpl-name">${esc(tp.name)}</span>
             <span class="tpl-amt">¥${fmtMoney(tp.amount)}</span>
           </button>`).join('')}
       </div>
@@ -150,12 +155,39 @@ export async function renderHome() {
       const tpl = state.templates.find((x) => x.id === b.dataset.tpl);
       if (tpl) openRecordWithTemplate(tpl);
     });
+    // 长按管理模板
+    b.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openTplMenu(b.dataset.tpl);
+    });
   });
 
   content.querySelectorAll('.tx-item').forEach((item) => {
-    item.addEventListener('click', () => {
+    item.addEventListener('click', (e) => {
+      if (e.target.closest('.icon-btn')) return;
       const t = tx.find((x) => x.id === item.dataset.id);
       if (t) openRecord(t);
+    });
+  });
+
+  // 首页账单：编辑 / 删除
+  content.querySelectorAll('[data-edit]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = tx.find((x) => x.id === b.dataset.edit);
+      if (t) openRecord(t);
+    });
+  });
+  content.querySelectorAll('[data-del]').forEach((b) => {
+    b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = b.dataset.del;
+      if (confirm('确定删除这条账单吗？')) {
+        await store.deleteTransaction(id);
+        await refreshData();
+        toast('已删除');
+        renderHome();
+      }
     });
   });
 
@@ -186,6 +218,29 @@ function catExpenseForMonth(categoryId) {
     if (t.type === 'expense' && t.categoryId === categoryId && monthOf(parseDateFromStr(t.date)) === m) return sum + t.amount;
     return sum;
   }, 0);
+}
+
+// 首页模板操作菜单（长按触发）
+function openTplMenu(id) {
+  const tpl = state.templates.find((x) => x.id === id);
+  if (!tpl) return;
+  openActionMenu({
+    title: tpl.name,
+    items: [
+      { key: 'use', icon: '⚡', label: '立即记账', onTap: () => openRecordWithTemplate(tpl) },
+      { key: 'edit', icon: '✏️', label: '编辑模板', onTap: () => showTemplateForm(tpl) },
+      {
+        key: 'del', icon: '🗑️', label: '删除模板', danger: true, onTap: async () => {
+          if (confirm(`删除模板「${tpl.name}」？`)) {
+            await store.deleteTemplate(id);
+            await refreshData();
+            toast('已删除');
+            renderHome();
+          }
+        },
+      },
+    ],
+  });
 }
 
 function renderInstallHook() {

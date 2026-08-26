@@ -90,6 +90,18 @@
     </div>
   </div>
 
+  <!-- 通用操作菜单（长按模板等触发） -->
+  <div class="modal-overlay" id="action-overlay" hidden>
+    <div class="modal sheet action-sheet" id="action-sheet">
+      <div class="sheet-head">
+        <span></span>
+        <div class="sheet-title" id="action-title"></div>
+        <button class="sheet-close" id="action-close">取消</button>
+      </div>
+      <div class="sheet-body" id="action-body"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script type="module" src="js/app.js"></script>
