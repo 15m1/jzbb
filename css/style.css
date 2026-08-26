@@ -274,21 +274,24 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
   font-size: 14px; font-weight: 700;
 }
 .book-add {
-  display: flex; align-items: center; gap: 10px; margin-top: 18px;
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 16px; padding: 10px 12px;
+  background: var(--bg); border-radius: 16px;
 }
 .book-add-ico {
-  width: 48px; height: 48px; border-radius: 14px; background: var(--primary-light);
-  display: flex; align-items: center; justify-content: center; font-size: 24px;
-  flex-shrink: 0; cursor: pointer;
+  width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
+  background: var(--primary-light); color: var(--primary-dark);
+  display: flex; align-items: center; justify-content: center; font-size: 22px;
+  cursor: pointer;
 }
 .book-add .input {
-  flex: 1; min-width: 0;
-  border: 1px solid var(--border); border-radius: 14px;
-  padding: 12px 14px; background: var(--bg); font-size: 15px;
+  flex: 1; min-width: 0; height: 44px;
+  border: none; background: transparent; font-size: 15px; padding: 0 4px;
 }
 .book-add .input::placeholder { color: var(--text-3); }
 .book-add-btn {
-  flex-shrink: 0; width: auto; padding: 12px 18px; border-radius: 14px;
+  flex-shrink: 0; width: auto; height: 44px; padding: 0 18px;
+  border-radius: 12px; font-size: 15px;
 }
 
 /* ---------- 顶栏账本切换 ---------- */
