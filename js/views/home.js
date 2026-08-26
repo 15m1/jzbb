@@ -1,12 +1,12 @@
 // 首页：总览 + 快捷记账 + 今日/最近账单
 import * as store from '../store.js';
-import { state, refreshData, switchTab, openRecord, openRecordWithTemplate, toast, currentAccountMap, currentCatMap, install, renderInstallHookInto } from '../app.js';
+import { state, refreshData, switchTab, openRecord, openRecordWithTemplate, toast, currentAccountMap, currentCatMap, install, renderInstallHookInto, getCurrentBookId, openImageViewer } from '../app.js';
 import { fmtMoney, todayStr, fmtDateShort, weekdayZh, monthOf } from '../util.js';
 
 export async function renderHome() {
   const content = document.getElementById('content');
   const accounts = state.accounts;
-  const tx = state.txCache;
+  const tx = state.txCache.filter((t) => t.bookId === getCurrentBookId());
   const catMap = currentCatMap();
 
   // 总资产 = 各账户（用初始余额 + 相关交易），简化：统计账单中的收入支出净额 + 初始余额
@@ -33,6 +33,8 @@ export async function renderHome() {
   const todayTx = tx.filter((t) => t.date === today);
 
   const accMap = currentAccountMap();
+  const tagHtml = (t) => (t.tags && t.tags.length ? ' ' + t.tags.map((x) => `<span class="tx-tag">#${x}</span>`).join('') : '');
+  const attachHtml = (t) => (t.attach ? `<button class="tx-attach" data-attach="${t.id}">🖼️</button>` : '');
   const itemHtml = (t) => {
     const cat = t.type === 'transfer' ? null : catMap[t.categoryId];
     const label = t.type === 'transfer' ? `转账 ${accMap[t.accountId]?.name || ''}→${accMap[t.toAccountId]?.name || ''}` : cat ? cat.name : '未分类';
@@ -46,8 +48,9 @@ export async function renderHome() {
         <span class="tx-cat-ico" style="background:${color}22">${ico}</span>
         <div class="tx-main">
           <div class="tx-name">${label}</div>
-          <div class="tx-note">${t.note || (accMap[t.accountId]?.name || '')}</div>
+          <div class="tx-note">${t.note || (accMap[t.accountId]?.name || '')}${tagHtml(t)}</div>
         </div>
+        ${attachHtml(t)}
         <div class="tx-amount ${cls}">${amt}</div>
       </div>`;
   };
@@ -155,6 +158,15 @@ export async function renderHome() {
     });
   });
 
+  // 凭证缩略图：查看大图，不进入编辑
+  content.querySelectorAll('[data-attach]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = tx.find((x) => x.id === btn.dataset.attach);
+      if (t && t.attach) openImageViewer(t.attach);
+    });
+  });
+
   // 安装引导
   renderInstallHook();
 }
@@ -164,10 +176,12 @@ function parseDateFromStr(s) {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
-// 某分类本月支出
+// 某分类本月支出（仅当前账本）
 function catExpenseForMonth(categoryId) {
   const m = monthOf(new Date());
+  const bid = getCurrentBookId();
   return state.txCache.reduce((sum, t) => {
+    if (t.bookId !== bid) return sum;
     if (t.type === 'expense' && t.categoryId === categoryId && monthOf(parseDateFromStr(t.date)) === m) return sum + t.amount;
     return sum;
   }, 0);

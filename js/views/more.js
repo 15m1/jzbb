@@ -1,12 +1,14 @@
 // 我的：账户管理、预算管理、周期账单、数据备份、关于
 import * as store from '../store.js';
-import { state, refreshData, toast, uid, openCategoryManagerPublic, openRecordWithTemplate, switchTab, install } from '../app.js';
+import { state, refreshData, toast, uid, openCategoryManagerPublic, openRecordWithTemplate, switchTab, install, setCurrentBook, renderBookSwitch, getCurrentBookId, currentBookName } from '../app.js';
 import { fmtMoney, monthOf, currentMonth, fmtMonthZh, pad, parseDate, weekdayZh, todayStr } from '../util.js';
+import { getSettings, saveSettings, applyTheme, applyBackground, isDark } from '../settings.js';
 
 export async function renderMore() {
   const content = document.getElementById('content');
   content.innerHTML = `
     <div class="menu-list">
+      <div class="menu-item" data-go="ledgers"><span class="m-ico" style="background:#ccfbf1">📒</span><span class="m-label">账本管理</span><span class="m-arrow">›</span></div>
       <div class="menu-item" data-go="accounts"><span class="m-ico" style="background:#d1fae5">💳</span><span class="m-label">账户管理</span><span class="m-arrow">›</span></div>
       <div class="menu-item" data-go="categories"><span class="m-ico" style="background:#fef3c7">🗂️</span><span class="m-label">分类管理</span><span class="m-arrow">›</span></div>
       <div class="menu-item" data-go="templates"><span class="m-ico" style="background:#ecfdf5">⭐</span><span class="m-label">记账模板</span><span class="m-arrow">›</span></div>
@@ -14,6 +16,7 @@ export async function renderMore() {
       <div class="menu-item" data-go="recurring"><span class="m-ico" style="background:#ede9fe">🔁</span><span class="m-label">周期账单</span><span class="m-arrow">›</span></div>
     </div>
     <div class="menu-list">
+      <div class="menu-item" data-go="settings"><span class="m-ico" style="background:#e0e7ff">⚙️</span><span class="m-label">设置</span><span class="m-arrow">›</span></div>
       <div class="menu-item" data-go="backup"><span class="m-ico" style="background:#d1fae5">💾</span><span class="m-label">数据备份</span><span class="m-arrow">›</span></div>
       <div class="menu-item" data-go="about"><span class="m-ico" style="background:#fee2e2">ℹ️</span><span class="m-label">关于</span><span class="m-arrow">›</span></div>
     </div>
@@ -23,11 +26,13 @@ export async function renderMore() {
   content.querySelectorAll('.menu-item[data-go]').forEach((item) => {
     item.addEventListener('click', () => {
       const go = item.dataset.go;
-      if (go === 'accounts') renderAccounts();
+      if (go === 'ledgers') openLedgersManager();
+      else if (go === 'accounts') renderAccounts();
       else if (go === 'categories') openCategoryManagerPublic();
       else if (go === 'templates') renderTemplates();
       else if (go === 'budgets') renderBudgets();
       else if (go === 'recurring') renderRecurring();
+      else if (go === 'settings') renderSettings();
       else if (go === 'backup') renderBackup();
       else if (go === 'about') renderAbout();
     });
@@ -49,6 +54,121 @@ function bindBack() {
   const content = document.getElementById('content');
   const back = content.querySelector('[data-back]');
   if (back) back.addEventListener('click', () => renderMore());
+}
+
+// ---------- 账本管理 ----------
+export function openLedgersManager() {
+  const content = document.getElementById('content');
+  const render = () => {
+    const curId = getCurrentBookId();
+    // 各账本账单数
+    const counts = {};
+    state.txCache.forEach((t) => { const k = t.bookId || ''; counts[k] = (counts[k] || 0) + 1; });
+
+    content.innerHTML = `
+      ${pageHead('账本管理')}
+      <div class="hint" style="margin-bottom:12px">账本之间数据相互独立。删除账本会同时删除该账本下的账单，请谨慎操作。</div>
+      <div class="card">
+        <div class="card-title">我的账本</div>
+        ${state.ledgers.length ? state.ledgers.map((b) => `
+          <div class="tx-item" style="padding:10px 2px">
+            <span class="tx-cat-ico" style="background:${(b.color || '#10b981')}22">${b.icon}</span>
+            <div class="tx-main">
+              <div class="tx-name">${b.name}</div>
+              <div class="tx-note">${counts[b.id] || 0} 笔账单</div>
+            </div>
+            <div class="tx-actions">
+              <button class="icon-btn" data-rename="${b.id}">✏️</button>
+              <button class="icon-btn" data-delbook="${b.id}">🗑️</button>
+            </div>
+            ${b.id === curId ? '<span class="book-cur">当前</span>' : `<button class="btn ghost" style="width:auto;padding:7px 12px" data-switchbook="${b.id}">切换</button>`}
+          </div>`).join('') : '<div class="empty"><div class="e-ico">📒</div><p>还没有账本</p></div>'}
+      </div>
+      <button class="btn" id="add-book">＋ 新建账本</button>
+    `;
+
+    // 切换账本
+    content.querySelectorAll('[data-switchbook]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        setCurrentBook(b.dataset.switchbook);
+        await refreshData();
+        renderBookSwitch();
+        toast(`已切换到「${currentBookName()}」`);
+        render();
+      });
+    });
+    // 重命名/编辑
+    content.querySelectorAll('[data-rename]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const book = state.ledgers.find((x) => x.id === b.dataset.rename);
+        if (book) showBookForm(book);
+      });
+    });
+    // 删除
+    content.querySelectorAll('[data-delbook]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const book = state.ledgers.find((x) => x.id === b.dataset.delbook);
+        if (!book) return;
+        if (state.ledgers.length <= 1) { toast('至少需要保留一个账本'); return; }
+        if (!confirm(`删除账本「${book.name}」？其下 ${counts[book.id] || 0} 笔账单将一并删除。`)) return;
+        const txs = state.txCache.filter((t) => t.bookId === book.id);
+        for (const t of txs) await store.deleteTransaction(t.id);
+        const recs = (await store.listRecurring()).filter((r) => r.bookId === book.id);
+        for (const r of recs) await store.deleteRecurring(r.id);
+        await store.deleteLedger(book.id);
+        await refreshData();
+        if (getCurrentBookId() === book.id) setCurrentBook(state.ledgers[0] ? state.ledgers[0].id : '');
+        renderBookSwitch();
+        toast('已删除');
+        render();
+      });
+    });
+    // 新建
+    document.getElementById('add-book').addEventListener('click', () => showBookForm(null));
+    bindBack();
+  };
+  render();
+}
+
+function showBookForm(book) {
+  const overlay = document.getElementById('record-overlay');
+  const sheetBody = document.getElementById('record-body');
+  const sheetTitle = document.getElementById('record-title');
+  const icons = ['📒', '🏠', '✈️', '💼', '🎓', '👨‍👩‍👧', '🛍️', '💰'];
+  const colors = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
+  sheetTitle.textContent = book ? '编辑账本' : '新建账本';
+  sheetBody.innerHTML = `
+    <div class="field"><label>账本名称</label><input class="input" id="b-name" maxlength="12" value="${book ? book.name : ''}" placeholder="如：个人账本"></div>
+    <div class="field"><label>图标</label>
+      <div class="cat-grid" id="b-icons">${icons.map((ic) => `<div class="cat-cell ${book && book.icon === ic ? 'active' : ''}" data-ic="${ic}"><span class="c-ico">${ic}</span></div>`).join('')}</div>
+    </div>
+    <div class="field"><label>颜色</label>
+      <div class="cat-grid" id="b-colors">${colors.map((c) => `<div class="cat-cell ${book && book.color === c ? 'active' : ''}" data-c="${c}"><span class="c-ico" style="background:${c}"></span></div>`).join('')}</div>
+    </div>
+    <button class="btn" id="b-save">保存</button>
+  `;
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+
+  let icon = book ? book.icon : '📒';
+  let color = book ? book.color : '#10b981';
+  sheetBody.querySelectorAll('#b-icons .cat-cell').forEach((c) => c.addEventListener('click', () => { icon = c.dataset.ic; renderSel('#b-icons', c, 'ic'); }));
+  sheetBody.querySelectorAll('#b-colors .cat-cell').forEach((c) => c.addEventListener('click', () => { color = c.dataset.c; renderSel('#b-colors', c, 'c'); }));
+
+  document.getElementById('b-save').addEventListener('click', async () => {
+    const name = document.getElementById('b-name').value.trim();
+    if (!name) { toast('请输入账本名称'); return; }
+    const led = book ? book : { id: uid(), sort: state.ledgers.length + 1, createdAt: Date.now() };
+    led.name = name; led.icon = icon; led.color = color;
+    await store.saveLedger(led);
+    await refreshData();
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+    if (!book) setCurrentBook(led.id);
+    renderBookSwitch();
+    toast('已保存');
+    openLedgersManager();
+  });
 }
 
 // ---------- 记账模板 ----------
@@ -515,6 +635,90 @@ function showRecurringForm(r) {
   });
 }
 
+// ---------- 设置 ----------
+function renderSettings() {
+  const content = document.getElementById('content');
+  const s = getSettings();
+
+  content.innerHTML = `
+    ${pageHead('设置')}
+
+    <div class="card">
+      <div class="card-title">外观</div>
+      <div class="field">
+        <label>深色模式</label>
+        <div class="seg" id="set-theme" style="margin-bottom:0">
+          <button class="${s.theme === 'auto' ? 'active' : ''}" data-t="auto">跟随系统</button>
+          <button class="${s.theme === 'light' ? 'active' : ''}" data-t="light">浅色</button>
+          <button class="${s.theme === 'dark' ? 'active' : ''}" data-t="dark">深色</button>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:0">
+        <label>自定义背景图</label>
+        <div class="btn-row">
+          <button class="btn ghost" id="set-bg-pick">🖼️ 选择图片</button>
+          ${s.bgImage ? '<button class="btn ghost" id="set-bg-clear">清除</button>' : ''}
+        </div>
+        <div class="hint">背景图只存在本机，不上传。选图后可随手在「我的」页查看效果。</div>
+        <input type="file" id="set-bg-file" accept="image/*" style="display:none">
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">智能识别 <small>MiMo</small></div>
+      <div class="field" style="margin-bottom:0">
+        <label>MiMo API Key</label>
+        <input class="input" id="set-mimo-key" type="password" placeholder="粘贴你的 API Key" value="${s.mimoApiKey}">
+        <div class="hint">填写后可在「记一笔」里拍票据照片，自动识别金额/分类/备注。Key 只存本机。</div>
+        <div class="hint">没有 Key？去 platform.xiaomimimo.com 免费申请。</div>
+        <button class="btn" id="set-mimo-save" style="margin-top:10px">保存</button>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('set-theme').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    saveSettings({ theme: b.dataset.t });
+    applyTheme();
+    renderSettings();
+  });
+
+  document.getElementById('set-bg-pick').addEventListener('click', () => {
+    document.getElementById('set-bg-file').click();
+  });
+  document.getElementById('set-bg-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const { compressImage } = await import('../mimo.js');
+    try {
+      const dataUrl = await compressImage(file, 1600, 0.85);
+      saveSettings({ bgImage: dataUrl });
+      applyBackground();
+      toast('背景图已设置');
+      renderSettings();
+    } catch (err) {
+      toast('图片处理失败：' + err.message);
+    }
+    e.target.value = '';
+  });
+  const bgClear = document.getElementById('set-bg-clear');
+  if (bgClear) bgClear.addEventListener('click', () => {
+    saveSettings({ bgImage: null });
+    applyBackground();
+    toast('已清除背景图');
+    renderSettings();
+  });
+
+  document.getElementById('set-mimo-save').addEventListener('click', () => {
+    const key = document.getElementById('set-mimo-key').value.trim();
+    saveSettings({ mimoApiKey: key });
+    toast(key ? 'API Key 已保存' : '已清空 API Key');
+  });
+
+  bindBack();
+}
+
 // ---------- 数据备份 ----------
 function renderBackup() {
   const content = document.getElementById('content');
@@ -527,8 +731,12 @@ function renderBackup() {
         <button class="btn" id="export-json">导出备份</button>
         <button class="btn" id="export-csv">导出 CSV</button>
       </div>
-      <button class="btn ghost" id="import-json">导入备份</button>
+      <div class="btn-row">
+        <button class="btn ghost" id="import-json">导入备份</button>
+        <button class="btn ghost" id="import-csv">导入 CSV</button>
+      </div>
       <input type="file" id="import-file" accept=".json" style="display:none">
+      <input type="file" id="import-csv-file" accept=".csv,.txt" style="display:none">
     </div>
     <div class="card">
       <div class="card-title">危险操作</div>
@@ -568,6 +776,24 @@ function renderBackup() {
     e.target.value = '';
   });
 
+  document.getElementById('import-csv').addEventListener('click', () => {
+    document.getElementById('import-csv-file').click();
+  });
+  document.getElementById('import-csv-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const n = await importCSV(text);
+      await refreshData();
+      toast(`CSV 导入成功，共 ${n} 条`);
+      renderBackup();
+    } catch (err) {
+      toast('CSV 导入失败：' + err.message);
+    }
+    e.target.value = '';
+  });
+
   document.getElementById('reset-all').addEventListener('click', async () => {
     if (!confirm('确定清空所有数据吗？此操作不可恢复！')) return;
     if (!confirm('再次确认：真的要清空所有数据吗？')) return;
@@ -582,16 +808,110 @@ function renderBackup() {
 function exportCSV() {
   const catMap = state.categories;
   const accMap = state.accounts;
-  const rows = [['日期', '时间', '类型', '分类', '账户', '金额', '备注']];
+  const rows = [['日期', '时间', '类型', '分类', '账户', '金额', '备注', '标签']];
   const tx = [...state.txCache].sort((a, b) => (a.date < b.date ? 1 : -1));
   tx.forEach((t) => {
     const cat = t.type === 'transfer' ? '转账' : (catMap[t.categoryId] ? catMap[t.categoryId].name : '未分类');
     const acc = t.type === 'transfer' ? `${accMap[t.accountId]?.name || ''}→${accMap[t.toAccountId]?.name || ''}` : (accMap[t.accountId]?.name || '');
     const typeName = t.type === 'income' ? '收入' : t.type === 'expense' ? '支出' : '转账';
     const sign = t.type === 'income' ? '' : '-';
-    rows.push([t.date, t.time || '', typeName, cat, acc, sign + t.amount, (t.note || '').replace(/,/g, '，')]);
+    const tags = (t.tags || []).join(' ');
+    rows.push([t.date, t.time || '', typeName, cat, acc, sign + t.amount, (t.note || '').replace(/,/g, '，'), (tags || '').replace(/,/g, '，')]);
   });
   return rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+}
+
+// 解析 CSV 文本（支持引号包裹、转义），返回行数组
+function parseCSV(text) {
+  const rows = [];
+  let row = [], field = '', inQ = false;
+  const s = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inQ) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') { field += '"'; i++; }
+        else inQ = false;
+      } else field += ch;
+    } else if (ch === '"') {
+      inQ = true;
+    } else if (ch === ',') {
+      row.push(field); field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && s[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some((c) => c !== '')) rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field);
+  if (row.some((c) => c !== '')) rows.push(row);
+  return rows;
+}
+
+// 导入 CSV（不覆盖，追加为新账单）
+async function importCSV(text) {
+  const rows = parseCSV(text);
+  if (rows.length < 2) throw new Error('没有可导入的数据');
+  // 表头
+  const header = rows[0].map((h) => String(h).trim());
+  const col = {};
+  ['日期', '时间', '类型', '分类', '账户', '金额', '备注', '标签'].forEach((name) => {
+    col[name] = header.indexOf(name);
+  });
+  if (col['日期'] < 0 || col['金额'] < 0) throw new Error('CSV 列不匹配，请使用本应用导出的格式');
+
+  const catByName = {};
+  state.categories.forEach((c) => { catByName[c.name] = c; });
+  const accByName = {};
+  state.accounts.forEach((a) => { accByName[a.name] = a; });
+
+  let count = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const get = (name) => (col[name] >= 0 ? (r[col[name]] || '').trim() : '');
+    const date = get('日期');
+    if (!/^\d{4}-\d{1,2}-\d{1,2}$/.test(date)) continue;
+    const typeName = get('类型');
+    const type = typeName === '收入' ? 'income' : typeName === '支出' ? 'expense' : typeName === '转账' ? 'transfer' : null;
+    if (!type) continue;
+    const amount = Math.abs(parseFloat(get('金额')));
+    if (!amount || amount <= 0) continue;
+
+    let tx = {
+      id: uid(),
+      type,
+      amount: Math.round(amount * 100) / 100,
+      date: date.replace(/(\d{4})-(\d{1,2})-(\d{1,2})/, (m, y, mo, d) => `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`),
+      time: get('时间') || '',
+      note: get('备注'),
+      tags: get('标签') ? get('标签').split(/[\s,，]+/).filter(Boolean) : [],
+      createdAt: Date.now(),
+    };
+
+    // 分类/账户按名称匹配，匹配不到则用默认
+    const catName = get('分类');
+    const cat = type === 'transfer' ? null : (catByName[catName] || state.categories.find((c) => c.type === type) || null);
+    tx.categoryId = cat ? cat.id : null;
+    const accStr = get('账户');
+    if (type === 'transfer') {
+      const [fromName, toName] = accStr.split('→').map((s) => s.trim());
+      const from = accByName[fromName] || state.accounts[0];
+      const to = accByName[toName] || state.accounts[1] || state.accounts[0];
+      tx.accountId = from ? from.id : 'default';
+      tx.toAccountId = to ? to.id : 'default';
+    } else {
+      const acc = accByName[accStr] || state.accounts[0];
+      tx.accountId = acc ? acc.id : 'default';
+    }
+
+    await store.saveTransaction(tx);
+    count++;
+  }
+  if (count === 0) throw new Error('没有匹配到可导入的账单数据');
+  return count;
 }
 
 function downloadFile(filename, content, mime) {

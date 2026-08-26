@@ -1,26 +1,31 @@
 // 账单列表：按月查看，分组，编辑删除
 import * as store from '../store.js';
-import { state, refreshData, openRecord, toast, currentAccountMap, currentCatMap } from '../app.js';
+import { state, refreshData, openRecord, toast, currentAccountMap, currentCatMap, getCurrentBookId, openImageViewer } from '../app.js';
 import { fmtMoney, fmtDateZh, fmtDateShort, weekdayZh, pad, parseDate, monthOf, fmtMonthZh, debounce } from '../util.js';
 
 let listMonth = (() => monthOf(new Date()))();
+// 时间范围：month | 3m | year | all | custom
+let listRange = 'month';
+let rangeStart = '';
+let rangeEnd = '';
 // 筛选状态
-let filter = { keyword: '', type: '', categoryId: '', accountId: '', min: '', max: '' };
+let filter = { keyword: '', type: '', categoryId: '', accountId: '', tag: '', min: '', max: '' };
 
 // 判断账单是否匹配当前筛选
 function matchFilter(t, catMap, accMap) {
-  // 关键词：匹配备注 / 分类名 / 账户名 / 金额
+  // 关键词：匹配备注 / 分类名 / 账户名 / 金额 / 标签
   if (filter.keyword) {
     const cat = catMap[t.categoryId];
     const acc = accMap[t.accountId] ? accMap[t.accountId].name : '';
     const acc2 = accMap[t.toAccountId] ? accMap[t.toAccountId].name : '';
     const kw = filter.keyword.toLowerCase();
-    const hay = `${t.note || ''} ${cat ? cat.name : ''} ${acc} ${acc2} ${t.amount} ${t.date}`.toLowerCase();
+    const hay = `${t.note || ''} ${cat ? cat.name : ''} ${acc} ${acc2} ${(t.tags || []).join(' ')} ${t.amount} ${t.date}`.toLowerCase();
     if (!hay.includes(kw)) return false;
   }
   if (filter.type && t.type !== filter.type) return false;
   if (filter.categoryId && t.categoryId !== filter.categoryId) return false;
   if (filter.accountId && t.accountId !== filter.accountId && t.toAccountId !== filter.accountId) return false;
+  if (filter.tag && !(t.tags || []).some((x) => x.toLowerCase().includes(filter.tag.toLowerCase()))) return false;
   if (filter.min !== '' && t.amount < parseFloat(filter.min)) return false;
   if (filter.max !== '' && t.amount > parseFloat(filter.max)) return false;
   return true;
@@ -28,14 +33,14 @@ function matchFilter(t, catMap, accMap) {
 
 export async function renderList() {
   const content = document.getElementById('content');
-  const tx = state.txCache;
+  const tx = state.txCache.filter((t) => t.bookId === getCurrentBookId());
   const catMap = currentCatMap();
   const accMap = currentAccountMap();
 
-  // 该月账单
-  const monthTx = tx.filter((t) => monthOf(parseDate(t.date)) === listMonth);
+  // 当前时间范围内的账单
+  const rangeTx = tx.filter((t) => inRange(t));
   // 应用搜索/筛选
-  const filtered = monthTx.filter((t) => matchFilter(t, catMap, accMap));
+  const filtered = rangeTx.filter((t) => matchFilter(t, catMap, accMap));
   let income = 0, expense = 0;
   filtered.forEach((t) => {
     if (t.type === 'income') income += t.amount;
@@ -51,12 +56,14 @@ export async function renderList() {
     else if (t.type === 'expense') groups[t.date].expense += t.amount;
   });
   const dates = Object.keys(groups).sort((a, b) => (a < b ? 1 : -1));
-  const hasFilter = filter.keyword || filter.type || filter.categoryId || filter.accountId || filter.min !== '' || filter.max !== '';
+  const hasFilter = filter.keyword || filter.type || filter.categoryId || filter.accountId || filter.tag || filter.min !== '' || filter.max !== '';
 
   // 分类/账户筛选选项
   const catOpts = state.categories.map((c) => `<option value="${c.id}" ${filter.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('');
   const accOpts = state.accounts.map((a) => `<option value="${a.id}" ${filter.accountId === a.id ? 'selected' : ''}>${a.icon} ${a.name}</option>`).join('');
 
+  const tagHtml = (t) => (t.tags && t.tags.length ? ' ' + t.tags.map((x) => `<span class="tx-tag">#${x}</span>`).join('') : '');
+  const attachHtml = (t) => (t.attach ? `<button class="tx-attach" data-attach="${t.id}">🖼️</button>` : '');
   const itemHtml = (t) => {
     const cat = t.type === 'transfer' ? null : catMap[t.categoryId];
     const label = t.type === 'transfer' ? `转账 ${accMap[t.accountId]?.name || ''}→${accMap[t.toAccountId]?.name || ''}` : cat ? cat.name : '未分类';
@@ -70,8 +77,9 @@ export async function renderList() {
         <span class="tx-cat-ico" style="background:${color}22">${ico}</span>
         <div class="tx-main">
           <div class="tx-name">${label}</div>
-          <div class="tx-note">${t.note || (t.time ? t.time : (accMap[t.accountId]?.name || ''))}</div>
+          <div class="tx-note">${t.note || (t.time ? t.time : (accMap[t.accountId]?.name || ''))}${tagHtml(t)}</div>
         </div>
+        ${attachHtml(t)}
         <div class="tx-actions">
           <button class="icon-btn" data-edit="${t.id}">✏️</button>
           <button class="icon-btn" data-del="${t.id}">🗑️</button>
@@ -81,10 +89,27 @@ export async function renderList() {
   };
 
   content.innerHTML = `
-    <div class="month-picker">
-      <button class="mp-nav" id="mp-prev">‹</button>
-      <div class="mp-label" id="mp-label">${fmtMonthZh(listMonth)}</div>
-      <button class="mp-nav" id="mp-next">›</button>
+    <div class="list-ranges">
+      <div class="range-chips" id="range-chips">
+        ${[['month','本月'],['3m','近三月'],['year','近一年'],['all','全部'],['custom','自定义']].map(([v, t]) =>
+          `<button class="chip ${listRange === v ? 'active' : ''}" data-r="${v}">${t}</button>`).join('')}
+      </div>
+      ${listRange === 'month' ? `
+        <div class="month-picker" style="margin-bottom:0">
+          <button class="mp-nav" id="mp-prev">‹</button>
+          <div class="mp-label" id="mp-label">${fmtMonthZh(listMonth)}</div>
+          <button class="mp-nav" id="mp-next">›</button>
+        </div>` :
+      listRange === 'custom' ? `
+        <div class="range-picker">
+          <input class="input" type="date" id="range-start" value="${rangeStart}">
+          <span>至</span>
+          <input class="input" type="date" id="range-end" value="${rangeEnd}">
+        </div>` :
+      `<div class="range-label-row">
+          <span class="range-label">${rangeName()}账单</span>
+          <button class="btn ghost" id="mp-today" style="width:auto;padding:7px 14px">回到本月</button>
+        </div>`}
     </div>
 
     <div class="list-searchbar">
@@ -114,6 +139,10 @@ export async function renderList() {
         <select id="f-acc"><option value="">全部</option>${accOpts}</select>
       </div>
       <div class="filter-row">
+        <label>标签</label>
+        <input class="input" id="f-tag" placeholder="如：外卖" value="${filter.tag}">
+      </div>
+      <div class="filter-row">
         <label>金额</label>
         <div class="f-range">
           <input class="input" id="f-min" type="tel" inputmode="decimal" placeholder="最低" value="${filter.min}">
@@ -125,19 +154,19 @@ export async function renderList() {
     </div>
 
     <div class="stats-summary" style="margin-bottom:14px">
-      <div class="stat-box in"><div class="sb-label">${hasFilter ? '筛选中收入' : '本月收入'}</div><div class="sb-val">${fmtMoney(income)}</div></div>
-      <div class="stat-box out"><div class="sb-label">${hasFilter ? '筛选中支出' : '本月支出'}</div><div class="sb-val">${fmtMoney(expense)}</div></div>
+      <div class="stat-box in"><div class="sb-label">${hasFilter ? '筛选中收入' : rangeName() + '收入'}</div><div class="sb-val">${fmtMoney(income)}</div></div>
+      <div class="stat-box out"><div class="sb-label">${hasFilter ? '筛选中支出' : rangeName() + '支出'}</div><div class="sb-val">${fmtMoney(expense)}</div></div>
       <div class="stat-box"><div class="sb-label">结余</div><div class="sb-val">${fmtMoney(income - expense)}</div></div>
     </div>
     ${dates.length ? dates.map((d) => `
       <div class="card">
         <div class="tx-group-title">
-          <span class="gday">${fmtDateShort(d)} ${weekdayZh(d)}</span>
+          <span class="gday">${groupDateLabel(d)}</span>
           <span>${groups[d].income > 0 ? '收 ' + fmtMoney(groups[d].income) : ''} ${groups[d].expense > 0 ? '支 ' + fmtMoney(groups[d].expense) : ''}</span>
         </div>
         <div class="tx-list">${groups[d].list.map(itemHtml).join('')}</div>
       </div>`).join('')
-    : `<div class="empty"><div class="e-ico">🗒️</div><p>${hasFilter ? '没有匹配的账单' : '这个月还没有账单'}</p></div>`}
+    : `<div class="empty"><div class="e-ico">🗒️</div><p>${hasFilter ? '没有匹配的账单' : `${rangeName()}内还没有账单`}</p></div>`}
   `;
 
   // 搜索框
@@ -164,6 +193,12 @@ export async function renderList() {
   if (fCat) fCat.addEventListener('change', () => { filter.categoryId = fCat.value; renderList(); });
   const fAcc = document.getElementById('f-acc');
   if (fAcc) fAcc.addEventListener('change', () => { filter.accountId = fAcc.value; renderList(); });
+  const fTag = document.getElementById('f-tag');
+  if (fTag) {
+    const applyTag = () => { filter.tag = fTag.value.trim(); renderList(); };
+    fTag.addEventListener('input', debounce(applyTag, 350));
+    fTag.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyTag(); });
+  }
   const fMin = document.getElementById('f-min');
   if (fMin) fMin.addEventListener('change', () => { filter.min = fMin.value; renderList(); });
   const fMax = document.getElementById('f-max');
@@ -171,16 +206,24 @@ export async function renderList() {
   // 重置
   const resetBtn = document.getElementById('filter-reset');
   if (resetBtn) resetBtn.addEventListener('click', () => {
-    filter = { keyword: '', type: '', categoryId: '', accountId: '', min: '', max: '' };
+    filter = { keyword: '', type: '', categoryId: '', accountId: '', tag: '', min: '', max: '' };
     renderList();
   });
 
-  document.getElementById('mp-prev').addEventListener('click', () => {
-    listMonth = shiftMonth(listMonth, -1); renderList();
+  // 时间范围切换
+  content.querySelectorAll('#range-chips .chip').forEach((chip) => {
+    chip.addEventListener('click', () => { listRange = chip.dataset.r; renderList(); });
   });
-  document.getElementById('mp-next').addEventListener('click', () => {
-    listMonth = shiftMonth(listMonth, 1); renderList();
-  });
+  const rs = document.getElementById('range-start');
+  const re = document.getElementById('range-end');
+  if (rs) rs.addEventListener('change', () => { rangeStart = rs.value; renderList(); });
+  if (re) re.addEventListener('change', () => { rangeEnd = re.value; renderList(); });
+  const mpPrev = document.getElementById('mp-prev');
+  const mpNext = document.getElementById('mp-next');
+  if (mpPrev) mpPrev.addEventListener('click', () => { listMonth = shiftMonth(listMonth, -1); renderList(); });
+  if (mpNext) mpNext.addEventListener('click', () => { listMonth = shiftMonth(listMonth, 1); renderList(); });
+  const mpToday = document.getElementById('mp-today');
+  if (mpToday) mpToday.addEventListener('click', () => { listRange = 'month'; listMonth = monthOf(new Date()); renderList(); });
 
   content.querySelectorAll('.tx-item').forEach((item) => {
     item.addEventListener('click', (e) => {
@@ -208,6 +251,15 @@ export async function renderList() {
         toast('已删除');
         renderList();
       }
+    });
+  });
+
+  // 凭证缩略图：查看大图，不进入编辑
+  content.querySelectorAll('[data-attach]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = tx.find((x) => x.id === btn.dataset.attach);
+      if (t && t.attach) openImageViewer(t.attach);
     });
   });
 }

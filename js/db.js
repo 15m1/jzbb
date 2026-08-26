@@ -1,6 +1,6 @@
 // IndexedDB 数据层封装 —— 全部数据存于本地，绝不上传云端
 const DB_NAME = 'jizhang_local';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORES = {
   accounts: 'keyPath',
@@ -9,6 +9,7 @@ const STORES = {
   budgets: 'keyPath',
   recurring: 'keyPath',
   templates: 'keyPath',
+  ledgers: 'keyPath',
 };
 
 function openDb() {
@@ -37,6 +38,9 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains('templates')) {
         db.createObjectStore('templates', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('ledgers')) {
+        db.createObjectStore('ledgers', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);

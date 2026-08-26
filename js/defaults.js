@@ -28,6 +28,26 @@ export async function ensureDefaults() {
     await db.putMany('categories', migrate);
   }
 
+  // 账本：无账本时创建默认账本，并给旧账单/周期账单补 bookId
+  const ledgers = await db.getAll('ledgers');
+  let defaultLedger = ledgers[0];
+  if (!ledgers.length) {
+    defaultLedger = { id: sid(), name: '个人账本', icon: '📒', color: '#10b981', sort: 1, createdAt: Date.now() };
+    await db.put('ledgers', defaultLedger);
+  }
+  const txs = await db.getAll('transactions');
+  if (txs.some((t) => !t.bookId)) {
+    for (const t of txs) {
+      if (!t.bookId) { t.bookId = defaultLedger.id; await db.put('transactions', t); }
+    }
+  }
+  const recs = await db.getAll('recurring');
+  if (recs.some((r) => !r.bookId)) {
+    for (const r of recs) {
+      if (!r.bookId) { r.bookId = defaultLedger.id; await db.put('recurring', r); }
+    }
+  }
+
   // 预设记账模板（仅当 templates 为空时写入，需按分类名匹配）
   const tpls = await db.getAll('templates');
   if (!tpls.length) {

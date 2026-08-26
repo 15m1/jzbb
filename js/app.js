@@ -4,10 +4,11 @@ import * as store from './store.js';
 import { ensureDefaults } from './defaults.js';
 import { fmtMoney, todayStr, nowTime, uid, pad, parseDate, currentMonth, monthOf, fmtMonthZh, fmtDateZh, fmtDateShort, weekdayZh, sanitizeMoney, getRecentCatIds, touchRecentCat } from './util.js';
 import * as charts from './charts.js';
+import { applyAll, watchSystemTheme } from './settings.js';
 import { renderHome } from './views/home.js';
 import { renderList } from './views/list.js';
 import { renderStats } from './views/stats.js';
-import { renderMore } from './views/more.js';
+import { renderMore, openLedgersManager } from './views/more.js';
 
 const content = document.getElementById('content');
 const topbarTitle = document.getElementById('topbar-title');
@@ -17,6 +18,7 @@ let currentTab = 'home';
 let editState = null; // 正在编辑的账单
 let currentTemplate = null; // 当前记账使用的模板
 let currentRecordCat = null; // 当前记账表单选中的分类 id
+let currentRecordAttach = null; // 当前记账表单选中的凭证图片
 
 // ---------- 全局状态 ----------
 export const state = {
@@ -24,8 +26,27 @@ export const state = {
   categories: [],
   txCache: [], // 全部账单，内存缓存
   templates: [], // 记账模板
+  ledgers: [], // 账本
   month: currentMonth(), // 当前查看的月份
 };
+
+// 当前账本 id（localStorage 持久化）
+const BOOK_KEY = 'jizhang_current_book';
+export function getCurrentBookId() {
+  return localStorage.getItem(BOOK_KEY) || (state.ledgers[0] ? state.ledgers[0].id : '');
+}
+export function setCurrentBook(id) {
+  if (id) localStorage.setItem(BOOK_KEY, id);
+}
+export function currentBookName() {
+  const b = state.ledgers.find((x) => x.id === getCurrentBookId());
+  return b ? b.name : (state.ledgers[0] ? state.ledgers[0].name : '账本');
+}
+// 当前账本的账单
+export function bookTx() {
+  const bid = getCurrentBookId();
+  return bid ? state.txCache.filter((t) => t.bookId === bid) : state.txCache;
+}
 
 // PWA 安装事件状态（在 init 时尽早捕获）
 export const install = {
@@ -55,6 +76,7 @@ export async function refreshData() {
   state.categories = await store.listCategories();
   state.txCache = await store.listTransactions();
   state.templates = await store.listTemplates();
+  state.ledgers = await store.listLedgers();
   state.txCache.sort((a, b) => (b.date + (b.time || '')) < (a.date + (a.time || '')) ? -1 : 1);
 }
 
@@ -92,6 +114,115 @@ function render() {
   else if (currentTab === 'more') renderMore();
 }
 
+// ---------- 账本切换 ----------
+// 顶栏右侧显示当前账本，点击弹出账本列表
+export function renderBookSwitch() {
+  const box = document.getElementById('topbar-actions');
+  if (!box) return;
+  const book = state.ledgers.find((b) => b.id === getCurrentBookId()) || state.ledgers[0];
+  box.innerHTML = `
+    <button class="book-chip" id="book-chip">
+      <span>${book ? book.icon + ' ' + book.name : '📒 账本'}</span>
+      <span class="book-caret">▾</span>
+    </button>`;
+  document.getElementById('book-chip').addEventListener('click', openBookSwitcher);
+}
+
+function openBookSwitcher() {
+  const overlay = document.getElementById('book-overlay');
+  const body = document.getElementById('book-body');
+  const curId = getCurrentBookId();
+  const icons = ['📒', '🏠', '✈️', '💼', '🎓', '👨‍👩‍👧', '🛍️', '💰'];
+  let icon = icons[state.ledgers.length % icons.length];
+
+  const renderList = () => {
+    body.innerHTML = `
+      <div class="book-list">
+        ${state.ledgers.map((b) => `
+          <button class="book-item ${b.id === curId ? 'active' : ''}" data-id="${b.id}">
+            <span class="book-ico" style="background:${(b.color || '#10b981')}22">${b.icon}</span>
+            <span class="book-name">${b.name}</span>
+            ${b.id === curId ? '<span class="book-check">✓</span>' : ''}
+          </button>`).join('')}
+      </div>
+      <div class="book-add">
+        <div class="book-add-ico" data-icon>${icon}</div>
+        <input class="input" id="new-book-name" placeholder="新账本名称" maxlength="12">
+        <button class="btn" id="new-book-btn" style="flex:0 0 auto">＋ 新建</button>
+      </div>
+    `;
+
+    body.querySelector('[data-icon]').addEventListener('click', () => {
+      const cur = icons.indexOf(icon);
+      icon = icons[(cur + 1) % icons.length];
+      body.querySelector('[data-icon]').textContent = icon;
+    });
+
+    body.querySelectorAll('.book-item').forEach((item) => {
+      item.addEventListener('click', async () => {
+        const id = item.dataset.id;
+        setCurrentBook(id);
+        overlay.hidden = true;
+        document.body.style.overflow = '';
+        renderBookSwitch();
+        render();
+        toast(`已切换到「${currentBookName()}」`);
+      });
+    });
+
+    document.getElementById('new-book-btn').addEventListener('click', async () => {
+      const name = document.getElementById('new-book-name').value.trim();
+      if (!name) { toast('请输入账本名称'); return; }
+      const led = { id: uid(), name, icon, color: '#10b981', sort: state.ledgers.length + 1, createdAt: Date.now() };
+      await store.saveLedger(led);
+      await refreshData();
+      setCurrentBook(led.id);
+      overlay.hidden = true;
+      document.body.style.overflow = '';
+      renderBookSwitch();
+      render();
+      toast('账本已创建并切换');
+    });
+  };
+
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  renderList();
+}
+
+document.getElementById('book-close').addEventListener('click', () => {
+  document.getElementById('book-overlay').hidden = true;
+  document.body.style.overflow = '';
+});
+document.getElementById('book-overlay').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('book-overlay')) {
+    document.getElementById('book-overlay').hidden = true;
+    document.body.style.overflow = '';
+  }
+});
+document.getElementById('book-manage').addEventListener('click', () => {
+  document.getElementById('book-overlay').hidden = true;
+  document.body.style.overflow = '';
+  switchTab('more');
+  setTimeout(() => openLedgersManager(), 100);
+});
+
+// ---------- 图片凭证查看器 ----------
+export function openImageViewer(dataUrl) {
+  const overlay = document.getElementById('imgviewer-overlay');
+  document.getElementById('imgviewer-img').src = dataUrl;
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function closeImageViewer() {
+  document.getElementById('imgviewer-overlay').hidden = true;
+  document.body.style.overflow = '';
+}
+document.getElementById('imgviewer-close').addEventListener('click', closeImageViewer);
+document.getElementById('imgviewer-overlay').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('imgviewer-overlay')) closeImageViewer();
+});
+
 // ---------- Toast ----------
 let toastTimer;
 export function toast(msg) {
@@ -124,6 +255,7 @@ export function closeRecord() {
   document.body.style.overflow = '';
   editState = null;
   currentTemplate = null;
+  currentRecordAttach = null;
 }
 
 document.getElementById('record-close').addEventListener('click', closeRecord);
@@ -151,6 +283,9 @@ function buildRecordForm(editTx, template) {
   let date = editTx ? editTx.date : todayStr();
   let time = editTx ? (editTx.time || nowTime()) : nowTime();
   let note = editTx ? (editTx.note || '') : template ? (template.note || '') : '';
+  let tags = editTx ? (editTx.tags || []) : (template ? (template.tags || []) : []);
+  let attach = editTx ? (editTx.attach || null) : null;
+  currentRecordAttach = attach;
 
   const render = () => {
     // 上级分类：编辑时若选中二级分类，按钮显示二级分类；否则按当前 categoryId 显示
@@ -159,6 +294,24 @@ function buildRecordForm(editTx, template) {
         <button class="${type === 'expense' ? 'active' : ''}" data-t="expense">支出</button>
         <button class="${type === 'income' ? 'active' : ''}" data-t="income">收入</button>
         <button class="${type === 'transfer' ? 'active' : ''}" data-t="transfer">转账</button>
+      </div>
+
+      <div class="scan-row">
+        <button class="btn ghost" id="btn-scan" style="width:auto;padding:8px 14px;font-size:13px">📷 拍照识别</button>
+        <span class="hint" style="margin:0">拍票据/账单，自动填金额和分类</span>
+        <input type="file" id="scan-file" accept="image/*" capture="environment" style="display:none">
+      </div>
+
+      <div class="field" id="attach-field">
+        <label>凭证图片</label>
+        <div class="scan-row" style="margin-bottom:0">
+          <button class="btn ghost" id="btn-attach" style="width:auto;padding:8px 14px;font-size:13px">🖼️ 添加凭证</button>
+          <span class="hint" style="margin:0">${attach ? '已添加，可更换或移除' : '拍一张小票/收据留作凭证'}</span>
+          <input type="file" id="attach-file" accept="image/*" capture="environment" style="display:none">
+        </div>
+        <div class="attach-preview" id="attach-preview">
+          ${attach ? `<div class="attach-thumb" id="attach-thumb"><img src="${attach}" alt="凭证"><button class="attach-x" id="attach-x" type="button">✕</button></div>` : ''}
+        </div>
       </div>
 
       <div class="amount-input-wrap">
@@ -182,9 +335,86 @@ function buildRecordForm(editTx, template) {
         <label>备注</label>
         <textarea id="f-note" placeholder="添加备注…">${note}</textarea>
       </div>
+
+      <div class="field">
+        <label>标签 <small style="font-weight:400;color:var(--text-3)">用空格或逗号分隔，如：午餐 外卖</small></label>
+        <input class="input" id="f-tags" placeholder="添加标签…" value="${tags.join(' ')}">
+      </div>
       ${type !== 'transfer' ? `
       <button class="btn ghost btn-save-template" id="btn-template" style="margin-top:4px">☆ 存为记账模板</button>` : ''}
     `;
+
+    // 拍照识别
+    const scanBtn = sheetBody.querySelector('#btn-scan');
+    const scanFile = sheetBody.querySelector('#scan-file');
+    if (scanBtn && scanFile) {
+      scanBtn.addEventListener('click', () => scanFile.click());
+      scanFile.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+          toast('识别中…');
+          const { compressImage, recognizeReceipt } = await import('./mimo.js');
+          const dataUrl = await compressImage(file);
+          const result = await recognizeReceipt(dataUrl);
+          // 回填表单
+          amount = result.amount > 0 ? String(result.amount) : amount;
+          type = result.type;
+          note = result.note || note;
+          if (result.date) date = result.date;
+          if (Array.isArray(result.tags) && result.tags.length) tags = result.tags;
+          // 尝试匹配分类
+          if (result.category && type !== 'transfer') {
+            const match = state.categories.find((c) => c.type === type && (c.name === result.category || (c.parentId && c.name === result.category)));
+            const match2 = state.categories.find((c) => c.type === type && c.name === result.category);
+            const picked = match || match2;
+            if (picked) {
+              categoryId = picked.id;
+              currentRecordCat = picked.id;
+            }
+          }
+          render();
+          toast('识别完成，请核对后保存');
+        } catch (err) {
+          toast(err.message || '识别失败');
+        }
+      });
+    }
+
+    // 凭证图片
+    const attachBtn = sheetBody.querySelector('#btn-attach');
+    const attachFile = sheetBody.querySelector('#attach-file');
+    if (attachBtn && attachFile) {
+      const renderPreview = () => {
+        const box = document.getElementById('attach-preview');
+        if (attach) {
+          box.innerHTML = `<div class="attach-thumb"><img src="${attach}" alt="凭证"><button class="attach-x" type="button">✕</button></div>`;
+          box.querySelector('.attach-thumb').addEventListener('click', (e) => {
+            if (e.target.classList.contains('attach-x')) { attach = null; currentRecordAttach = null; renderPreview(); return; }
+            openImageViewer(attach);
+          });
+        } else {
+          box.innerHTML = '';
+        }
+      };
+      attachBtn.addEventListener('click', () => attachFile.click());
+      attachFile.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+          const { compressImage } = await import('./mimo.js');
+          attach = await compressImage(file, 1280, 0.8);
+          currentRecordAttach = attach;
+          renderPreview();
+          toast('凭证已添加');
+        } catch (err) {
+          toast('图片处理失败：' + err.message);
+        }
+      });
+      renderPreview();
+    }
 
     // 存为模板
     const tplBtn = sheetBody.querySelector('#btn-template');
@@ -266,20 +496,38 @@ function buildRecordForm(editTx, template) {
     // 账户区
     const acctRow = document.getElementById('acct-row');
     const accOpts = state.accounts.map((a) => `<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+    const renderAccountEntry = (id, selectId, label) => {
+      const acc = state.accounts.find((a) => a.id === id) || state.accounts[0] || { icon: '💳', name: '默认账户' };
+      return `
+        <div class="field" style="margin-bottom:0;flex:1">
+          <label>${label}</label>
+          <div class="ac-entry">
+            <span class="ae-ico" id="${selectId}-ico">${acc.icon}</span>
+            <span class="ae-name" id="${selectId}-name">${acc.name}</span>
+            <span class="ae-caret">›</span>
+            <select id="${selectId}">${accOpts}</select>
+          </div>
+        </div>`;
+    };
+    const updateAccountEntry = (selectId, id) => {
+      const acc = state.accounts.find((a) => a.id === id) || state.accounts[0] || { icon: '💳', name: '默认账户' };
+      const ico = document.getElementById(`${selectId}-ico`);
+      const name = document.getElementById(`${selectId}-name`);
+      if (ico) ico.textContent = acc.icon;
+      if (name) name.textContent = acc.name;
+    };
     if (type === 'transfer') {
+      const fromId = accountId || (state.accounts[0] ? state.accounts[0].id : 'default');
+      const toId = toAccountId || (state.accounts[1] ? state.accounts[1].id : 'default');
       acctRow.innerHTML = `
-        <div>
-          <label>转出账户</label>
-          <select id="f-from">${accOpts}</select>
-        </div>
-        <div>
-          <label>转入账户</label>
-          <select id="f-to">${accOpts}</select>
+        <div class="select-row">
+          ${renderAccountEntry(fromId, 'f-from', '转出账户')}
+          ${renderAccountEntry(toId, 'f-to', '转入账户')}
         </div>`;
       const from = document.getElementById('f-from');
       const to = document.getElementById('f-to');
-      from.value = accountId || (state.accounts[0] ? state.accounts[0].id : '');
-      to.value = toAccountId || (state.accounts[1] ? state.accounts[1].id : '');
+      from.value = fromId;
+      to.value = toId;
       // 防止相同账户
       const fix = () => {
         if (from.value === to.value) {
@@ -287,24 +535,32 @@ function buildRecordForm(editTx, template) {
           if (other) to.value = other.id;
         }
       };
-      from.addEventListener('change', () => { accountId = from.value; fix(); });
-      to.addEventListener('change', () => { toAccountId = to.value; fix(); });
+      from.addEventListener('change', () => { accountId = from.value; fix(); updateAccountEntry('f-from', from.value); });
+      to.addEventListener('change', () => { toAccountId = to.value; fix(); updateAccountEntry('f-to', to.value); });
     } else {
       acctRow.innerHTML = `
-        <div class="select-row">
-          <div>
-            <label>账户</label>
+        <div class="field" style="margin-bottom:0">
+          <label>账户</label>
+          <div class="ac-entry">
+            <span class="ae-ico" id="f-account-ico">${(state.accounts.find((a) => a.id === accountId) || state.accounts[0] || { icon: '💳' }).icon}</span>
+            <span class="ae-name" id="f-account-name">${(state.accounts.find((a) => a.id === accountId) || state.accounts[0] || { name: '默认账户' }).name}</span>
+            <span class="ae-caret">›</span>
             <select id="f-account">${accOpts}</select>
           </div>
         </div>`;
       const sel = document.getElementById('f-account');
       sel.value = accountId;
-      sel.addEventListener('change', () => { accountId = sel.value; });
+      sel.addEventListener('change', () => {
+        accountId = sel.value;
+        updateAccountEntry('f-account', accountId);
+      });
     }
 
     document.getElementById('f-date').addEventListener('change', (e) => { date = e.target.value; });
     document.getElementById('f-time').addEventListener('change', (e) => { time = e.target.value; });
     document.getElementById('f-note').addEventListener('input', (e) => { note = e.target.value; });
+    const tagsInput = document.getElementById('f-tags');
+    if (tagsInput) tagsInput.addEventListener('input', (e) => { tags = e.target.value.split(/[\s,，]+/).filter(Boolean); });
   };
 
   render();
@@ -317,6 +573,8 @@ document.getElementById('record-save').addEventListener('click', async () => {
   const date = document.getElementById('f-date') ? document.getElementById('f-date').value : todayStr();
   const time = document.getElementById('f-time') ? document.getElementById('f-time').value : nowTime();
   const note = document.getElementById('f-note') ? document.getElementById('f-note').value.trim() : '';
+  const tagsVal = document.getElementById('f-tags') ? document.getElementById('f-tags').value : '';
+  const tags = tagsVal.split(/[\s,，]+/).filter(Boolean);
 
   let type = 'expense';
   const activeType = document.querySelector('#type-switch button.active');
@@ -339,10 +597,12 @@ document.getElementById('record-save').addEventListener('click', async () => {
     categoryId,
     accountId,
     toAccountId,
+    bookId: getCurrentBookId() || null,
     date,
     time,
     note,
-    tags: editState ? (editState.tags || []) : [],
+    tags,
+    attach: currentRecordAttach,
     createdAt: editState ? editState.createdAt : Date.now(),
   };
   await store.saveTransaction(tx);
@@ -710,8 +970,11 @@ export function renderInstallHookInto(hook) {
 
 async function init() {
   setupInstallCapture();
+  applyAll();
+  watchSystemTheme();
   await ensureDefaults();
   await refreshData();
+  renderBookSwitch();
 
   // tab 事件
   document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {

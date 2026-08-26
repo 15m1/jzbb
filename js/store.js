@@ -106,6 +106,21 @@ export async function deleteTemplate(id) {
   return db.del('templates', id);
 }
 
+// ---------- 账本 ----------
+export async function listLedgers() {
+  const list = await db.getAll('ledgers');
+  return list.sort((a, b) => (a.sort || 0) - (b.sort || 0));
+}
+
+export async function saveLedger(l) {
+  l.updatedAt = Date.now();
+  return db.put('ledgers', l);
+}
+
+export async function deleteLedger(id) {
+  return db.del('ledgers', id);
+}
+
 // 依据周期生成下一笔账单的日期
 export function nextOccurrence(r, fromDate) {
   const base = fromDate ? new Date(fromDate) : new Date();
@@ -130,6 +145,7 @@ export async function generateFromRecurring(r, onDate) {
     amount: r.amount,
     categoryId: r.categoryId,
     accountId: r.accountId,
+    bookId: r.bookId || null,
     date: onDate,
     note: r.note || '',
     tags: r.tags || [],
@@ -146,7 +162,7 @@ export async function generateFromRecurring(r, onDate) {
 export async function exportAll() {
   const data = {
     app: 'jizhang-local',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     accounts: await db.getAll('accounts'),
     categories: await db.getAll('categories'),
@@ -154,6 +170,7 @@ export async function exportAll() {
     budgets: await db.getAll('budgets'),
     recurring: await db.getAll('recurring'),
     templates: await db.getAll('templates'),
+    ledgers: await db.getAll('ledgers'),
   };
   return JSON.stringify(data, null, 2);
 }
@@ -167,12 +184,14 @@ export async function importAll(json) {
   await db.clear('budgets');
   await db.clear('recurring');
   await db.clear('templates');
+  await db.clear('ledgers');
   if (data.accounts) await db.putMany('accounts', data.accounts);
   if (data.categories) await db.putMany('categories', data.categories);
   if (data.transactions) await db.putMany('transactions', data.transactions);
   if (data.budgets) await db.putMany('budgets', data.budgets);
   if (data.recurring) await db.putMany('recurring', data.recurring);
   if (data.templates) await db.putMany('templates', data.templates);
+  if (data.ledgers) await db.putMany('ledgers', data.ledgers);
 }
 
 export async function resetAll() {
@@ -182,4 +201,5 @@ export async function resetAll() {
   await db.clear('budgets');
   await db.clear('recurring');
   await db.clear('templates');
+  await db.clear('ledgers');
 }

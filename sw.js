@@ -37,7 +37,12 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // 绝不请求外部网络（本应用无外部依赖）
+  // 放行小米 MiMo 识别接口（仅用于票据识别，不缓存）
+  if (url.hostname === 'api.xiaomimimo.com') {
+    event.respondWith(fetch(req).catch(() => new Response('', { status: 502 })));
+    return;
+  }
+  // 绝不请求其他外部网络（本应用无其他外部依赖）
   if (url.origin !== self.location.origin) {
     // 不转发，也不缓存外部请求
     event.respondWith(new Response('', { status: 404 }));
