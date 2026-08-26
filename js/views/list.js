@@ -1,0 +1,219 @@
+// 账单列表：按月查看，分组，编辑删除
+import * as store from '../store.js';
+import { state, refreshData, openRecord, toast, currentAccountMap, currentCatMap } from '../app.js';
+import { fmtMoney, fmtDateZh, fmtDateShort, weekdayZh, pad, parseDate, monthOf, fmtMonthZh, debounce } from '../util.js';
+
+let listMonth = (() => monthOf(new Date()))();
+// 筛选状态
+let filter = { keyword: '', type: '', categoryId: '', accountId: '', min: '', max: '' };
+
+// 判断账单是否匹配当前筛选
+function matchFilter(t, catMap, accMap) {
+  // 关键词：匹配备注 / 分类名 / 账户名 / 金额
+  if (filter.keyword) {
+    const cat = catMap[t.categoryId];
+    const acc = accMap[t.accountId] ? accMap[t.accountId].name : '';
+    const acc2 = accMap[t.toAccountId] ? accMap[t.toAccountId].name : '';
+    const kw = filter.keyword.toLowerCase();
+    const hay = `${t.note || ''} ${cat ? cat.name : ''} ${acc} ${acc2} ${t.amount} ${t.date}`.toLowerCase();
+    if (!hay.includes(kw)) return false;
+  }
+  if (filter.type && t.type !== filter.type) return false;
+  if (filter.categoryId && t.categoryId !== filter.categoryId) return false;
+  if (filter.accountId && t.accountId !== filter.accountId && t.toAccountId !== filter.accountId) return false;
+  if (filter.min !== '' && t.amount < parseFloat(filter.min)) return false;
+  if (filter.max !== '' && t.amount > parseFloat(filter.max)) return false;
+  return true;
+}
+
+export async function renderList() {
+  const content = document.getElementById('content');
+  const tx = state.txCache;
+  const catMap = currentCatMap();
+  const accMap = currentAccountMap();
+
+  // 该月账单
+  const monthTx = tx.filter((t) => monthOf(parseDate(t.date)) === listMonth);
+  // 应用搜索/筛选
+  const filtered = monthTx.filter((t) => matchFilter(t, catMap, accMap));
+  let income = 0, expense = 0;
+  filtered.forEach((t) => {
+    if (t.type === 'income') income += t.amount;
+    else if (t.type === 'expense') expense += t.amount;
+  });
+
+  // 按日期分组
+  const groups = {};
+  filtered.forEach((t) => {
+    if (!groups[t.date]) groups[t.date] = { list: [], income: 0, expense: 0 };
+    groups[t.date].list.push(t);
+    if (t.type === 'income') groups[t.date].income += t.amount;
+    else if (t.type === 'expense') groups[t.date].expense += t.amount;
+  });
+  const dates = Object.keys(groups).sort((a, b) => (a < b ? 1 : -1));
+  const hasFilter = filter.keyword || filter.type || filter.categoryId || filter.accountId || filter.min !== '' || filter.max !== '';
+
+  // 分类/账户筛选选项
+  const catOpts = state.categories.map((c) => `<option value="${c.id}" ${filter.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('');
+  const accOpts = state.accounts.map((a) => `<option value="${a.id}" ${filter.accountId === a.id ? 'selected' : ''}>${a.icon} ${a.name}</option>`).join('');
+
+  const itemHtml = (t) => {
+    const cat = t.type === 'transfer' ? null : catMap[t.categoryId];
+    const label = t.type === 'transfer' ? `转账 ${accMap[t.accountId]?.name || ''}→${accMap[t.toAccountId]?.name || ''}` : cat ? cat.name : '未分类';
+    const ico = t.type === 'transfer' ? '🔄' : (cat ? cat.icon : '📦');
+    const color = t.type === 'transfer' ? '#6b7280' : (cat ? cat.color : '#9ca3af');
+    const cls = t.type;
+    const sign = t.type === 'income' ? '+' : t.type === 'transfer' ? '' : '-';
+    const amt = t.type === 'transfer' ? fmtMoney(t.amount) : (sign + fmtMoney(t.amount));
+    return `
+      <div class="tx-item" data-id="${t.id}">
+        <span class="tx-cat-ico" style="background:${color}22">${ico}</span>
+        <div class="tx-main">
+          <div class="tx-name">${label}</div>
+          <div class="tx-note">${t.note || (t.time ? t.time : (accMap[t.accountId]?.name || ''))}</div>
+        </div>
+        <div class="tx-actions">
+          <button class="icon-btn" data-edit="${t.id}">✏️</button>
+          <button class="icon-btn" data-del="${t.id}">🗑️</button>
+        </div>
+        <div class="tx-amount ${cls}">${amt}</div>
+      </div>`;
+  };
+
+  content.innerHTML = `
+    <div class="month-picker">
+      <button class="mp-nav" id="mp-prev">‹</button>
+      <div class="mp-label" id="mp-label">${fmtMonthZh(listMonth)}</div>
+      <button class="mp-nav" id="mp-next">›</button>
+    </div>
+
+    <div class="list-searchbar">
+      <div class="search-box">
+        <span class="s-ico">🔍</span>
+        <input class="search-input" id="list-keyword" placeholder="搜索备注、分类、金额…" value="${filter.keyword}">
+        ${filter.keyword ? '<button class="s-clear" id="kw-clear">✕</button>' : ''}
+      </div>
+      <button class="filter-btn ${hasFilter ? 'on' : ''}" id="filter-toggle">
+        <span>筛选</span><span class="fb-dot">${hasFilter ? '•' : ''}</span>
+      </button>
+    </div>
+
+    <div class="filter-panel" id="filter-panel" ${hasFilter ? '' : 'hidden'}>
+      <div class="filter-row">
+        <label>类型</label>
+        <div class="filter-chips" id="f-type">
+          ${[['', '全部'], ['expense', '支出'], ['income', '收入'], ['transfer', '转账']].map(([v, t]) => `<button class="chip ${filter.type === v ? 'active' : ''}" data-v="${v}">${t}</button>`).join('')}
+        </div>
+      </div>
+      <div class="filter-row">
+        <label>分类</label>
+        <select id="f-cat"><option value="">全部</option>${catOpts}</select>
+      </div>
+      <div class="filter-row">
+        <label>账户</label>
+        <select id="f-acc"><option value="">全部</option>${accOpts}</select>
+      </div>
+      <div class="filter-row">
+        <label>金额</label>
+        <div class="f-range">
+          <input class="input" id="f-min" type="tel" inputmode="decimal" placeholder="最低" value="${filter.min}">
+          <span>至</span>
+          <input class="input" id="f-max" type="tel" inputmode="decimal" placeholder="最高" value="${filter.max}">
+        </div>
+      </div>
+      <button class="btn ghost" id="filter-reset">重置</button>
+    </div>
+
+    <div class="stats-summary" style="margin-bottom:14px">
+      <div class="stat-box in"><div class="sb-label">${hasFilter ? '筛选中收入' : '本月收入'}</div><div class="sb-val">${fmtMoney(income)}</div></div>
+      <div class="stat-box out"><div class="sb-label">${hasFilter ? '筛选中支出' : '本月支出'}</div><div class="sb-val">${fmtMoney(expense)}</div></div>
+      <div class="stat-box"><div class="sb-label">结余</div><div class="sb-val">${fmtMoney(income - expense)}</div></div>
+    </div>
+    ${dates.length ? dates.map((d) => `
+      <div class="card">
+        <div class="tx-group-title">
+          <span class="gday">${fmtDateShort(d)} ${weekdayZh(d)}</span>
+          <span>${groups[d].income > 0 ? '收 ' + fmtMoney(groups[d].income) : ''} ${groups[d].expense > 0 ? '支 ' + fmtMoney(groups[d].expense) : ''}</span>
+        </div>
+        <div class="tx-list">${groups[d].list.map(itemHtml).join('')}</div>
+      </div>`).join('')
+    : `<div class="empty"><div class="e-ico">🗒️</div><p>${hasFilter ? '没有匹配的账单' : '这个月还没有账单'}</p></div>`}
+  `;
+
+  // 搜索框
+  const kwInput = document.getElementById('list-keyword');
+  if (kwInput) {
+    const applyKw = () => { filter.keyword = kwInput.value.trim(); renderList(); };
+    kwInput.addEventListener('input', debounce(applyKw, 350));
+    kwInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { filter.keyword = kwInput.value.trim(); renderList(); } });
+  }
+  const kwClear = document.getElementById('kw-clear');
+  if (kwClear) kwClear.addEventListener('click', () => { filter.keyword = ''; renderList(); });
+
+  // 筛选面板开关
+  const panel = document.getElementById('filter-panel');
+  const toggle = document.getElementById('filter-toggle');
+  if (toggle) toggle.addEventListener('click', () => { if (panel) panel.hidden = !panel.hidden; });
+
+  // 类型 chips
+  document.querySelectorAll('#f-type .chip').forEach((chip) => {
+    chip.addEventListener('click', () => { filter.type = chip.dataset.v; renderList(); });
+  });
+  // 分类 / 账户 / 金额
+  const fCat = document.getElementById('f-cat');
+  if (fCat) fCat.addEventListener('change', () => { filter.categoryId = fCat.value; renderList(); });
+  const fAcc = document.getElementById('f-acc');
+  if (fAcc) fAcc.addEventListener('change', () => { filter.accountId = fAcc.value; renderList(); });
+  const fMin = document.getElementById('f-min');
+  if (fMin) fMin.addEventListener('change', () => { filter.min = fMin.value; renderList(); });
+  const fMax = document.getElementById('f-max');
+  if (fMax) fMax.addEventListener('change', () => { filter.max = fMax.value; renderList(); });
+  // 重置
+  const resetBtn = document.getElementById('filter-reset');
+  if (resetBtn) resetBtn.addEventListener('click', () => {
+    filter = { keyword: '', type: '', categoryId: '', accountId: '', min: '', max: '' };
+    renderList();
+  });
+
+  document.getElementById('mp-prev').addEventListener('click', () => {
+    listMonth = shiftMonth(listMonth, -1); renderList();
+  });
+  document.getElementById('mp-next').addEventListener('click', () => {
+    listMonth = shiftMonth(listMonth, 1); renderList();
+  });
+
+  content.querySelectorAll('.tx-item').forEach((item) => {
+    item.addEventListener('click', (e) => {
+      if (e.target.closest('.icon-btn')) return;
+      const t = tx.find((x) => x.id === item.dataset.id);
+      if (t) openRecord(t);
+    });
+  });
+
+  content.querySelectorAll('[data-edit]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = tx.find((x) => x.id === b.dataset.edit);
+      if (t) openRecord(t);
+    });
+  });
+
+  content.querySelectorAll('[data-del]').forEach((b) => {
+    b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = b.dataset.del;
+      if (confirm('确定删除这条账单吗？')) {
+        await store.deleteTransaction(id);
+        await refreshData();
+        toast('已删除');
+        renderList();
+      }
+    });
+  });
+}
+
+function shiftMonth(ym, delta) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}

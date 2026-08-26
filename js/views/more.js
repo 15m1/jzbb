@@ -1,0 +1,628 @@
+// 我的：账户管理、预算管理、周期账单、数据备份、关于
+import * as store from '../store.js';
+import { state, refreshData, toast, uid, openCategoryManagerPublic, openRecordWithTemplate, switchTab } from '../app.js';
+import { fmtMoney, monthOf, currentMonth, fmtMonthZh, pad, parseDate, weekdayZh, todayStr } from '../util.js';
+
+export async function renderMore() {
+  const content = document.getElementById('content');
+  content.innerHTML = `
+    <div class="menu-list">
+      <div class="menu-item" data-go="accounts"><span class="m-ico" style="background:#d1fae5">💳</span><span class="m-label">账户管理</span><span class="m-arrow">›</span></div>
+      <div class="menu-item" data-go="categories"><span class="m-ico" style="background:#fef3c7">🗂️</span><span class="m-label">分类管理</span><span class="m-arrow">›</span></div>
+      <div class="menu-item" data-go="templates"><span class="m-ico" style="background:#ecfdf5">⭐</span><span class="m-label">记账模板</span><span class="m-arrow">›</span></div>
+      <div class="menu-item" data-go="budgets"><span class="m-ico" style="background:#dbeafe">🎯</span><span class="m-label">预算管理</span><span class="m-arrow">›</span></div>
+      <div class="menu-item" data-go="recurring"><span class="m-ico" style="background:#ede9fe">🔁</span><span class="m-label">周期账单</span><span class="m-arrow">›</span></div>
+    </div>
+    <div class="menu-list">
+      <div class="menu-item" data-go="backup"><span class="m-ico" style="background:#d1fae5">💾</span><span class="m-label">数据备份</span><span class="m-arrow">›</span></div>
+      <div class="menu-item" data-go="about"><span class="m-ico" style="background:#fee2e2">ℹ️</span><span class="m-label">关于</span><span class="m-arrow">›</span></div>
+    </div>
+    <div class="hint" style="text-align:center;padding:16px">数据全部保存在本机 · 不上传云端</div>
+  `;
+
+  content.querySelectorAll('.menu-item[data-go]').forEach((item) => {
+    item.addEventListener('click', () => {
+      const go = item.dataset.go;
+      if (go === 'accounts') renderAccounts();
+      else if (go === 'categories') openCategoryManagerPublic();
+      else if (go === 'templates') renderTemplates();
+      else if (go === 'budgets') renderBudgets();
+      else if (go === 'recurring') renderRecurring();
+      else if (go === 'backup') renderBackup();
+      else if (go === 'about') renderAbout();
+    });
+  });
+}
+
+// 子页面的返回头部：点击回到「我的」主菜单
+function pageHead(title) {
+  return `
+    <div class="page-head">
+      <button class="back-btn" data-back>‹ 返回</button>
+      <span class="ph-title">${title}</span>
+      <span class="ph-holder"></span>
+    </div>`;
+}
+
+// 绑定返回：给当前 content 里的 data-back 按钮绑定回到主菜单
+function bindBack() {
+  const content = document.getElementById('content');
+  const back = content.querySelector('[data-back]');
+  if (back) back.addEventListener('click', () => renderMore());
+}
+
+// ---------- 记账模板 ----------
+async function renderTemplates() {
+  const content = document.getElementById('content');
+  const tpls = state.templates;
+  const catMap = {};
+  state.categories.forEach((c) => { catMap[c.id] = c; });
+
+  content.innerHTML = `
+    ${pageHead('记账模板')}
+    <div class="hint" style="margin-bottom:12px">常用账单一键快速记账。点模板可直接使用，点✏️编辑，点🗑️删除。</div>
+    ${tpls.length ? tpls.map((tp) => {
+      const cat = catMap[tp.categoryId];
+      return `<div class="card" style="margin-bottom:10px">
+        <div class="tx-item" style="padding:4px 0">
+          <span class="tx-cat-ico" style="background:${(cat ? cat.color : '#10b981')}22">${tp.icon || (cat ? cat.icon : '📦')}</span>
+          <div class="tx-main">
+            <div class="tx-name">${tp.name} <small style="color:var(--text-3);font-weight:400">${cat ? cat.name : ''}</small></div>
+            <div class="tx-note">${tp.note || ''}</div>
+          </div>
+          <div class="tx-amount ${tp.type}">${tp.type === 'income' ? '+' : '-'}${fmtMoney(tp.amount)}</div>
+          <div class="tx-actions">
+            <button class="icon-btn" data-edit="tp:${tp.id}">✏️</button>
+            <button class="icon-btn" data-del="tp:${tp.id}">🗑️</button>
+          </div>
+        </div>
+        <div class="tx-actions" style="gap:10px;margin-top:4px">
+          <button class="btn ghost" style="flex:1;width:auto;padding:9px" data-use="${tp.id}">⚡ 立即记账</button>
+        </div>
+      </div>`;
+    }).join('') : '<div class="empty"><div class="e-ico">⭐</div><p>还没有模板，记账时点「存为模板」即可添加</p></div>'}
+    <button class="btn" id="add-tpl" style="margin-top:10px">＋ 从记账生成新模板</button>
+  `;
+
+  // 使用模板记一笔
+  content.querySelectorAll('[data-use]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const tpl = tpls.find((x) => x.id === b.dataset.use);
+      if (tpl) { openRecordWithTemplate(tpl); }
+    });
+  });
+
+  // 编辑模板
+  content.querySelectorAll('[data-edit^="tp:"]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const id = b.dataset.edit.slice(3);
+      const tpl = tpls.find((x) => x.id === id);
+      if (tpl) showTemplateForm(tpl);
+    });
+  });
+
+  // 删除模板
+  content.querySelectorAll('[data-del^="tp:"]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const id = b.dataset.del.slice(3);
+      if (confirm('确定删除这个模板吗？')) {
+        await store.deleteTemplate(id);
+        await refreshData();
+        toast('已删除');
+        renderTemplates();
+      }
+    });
+  });
+
+  document.getElementById('add-tpl').addEventListener('click', () => showTemplateForm(null));
+
+  bindBack();
+}
+
+function showTemplateForm(tpl) {
+  const overlay = document.getElementById('record-overlay');
+  const sheetBody = document.getElementById('record-body');
+  const sheetTitle = document.getElementById('record-title');
+  const cats = state.categories;
+  const type = tpl ? tpl.type : 'expense';
+
+  sheetTitle.textContent = tpl ? '编辑模板' : '新建模板';
+  sheetBody.innerHTML = `
+    <div class="type-switch" id="t-switch">
+      <button class="${type === 'expense' ? 'active' : ''}" data-t="expense">支出</button>
+      <button class="${type === 'income' ? 'active' : ''}" data-t="income">收入</button>
+    </div>
+    <div class="field"><label>模板名称</label><input class="input" id="t-name" value="${tpl ? tpl.name : ''}" placeholder="如：早餐"></div>
+    <div class="field"><label>金额（¥）</label><input class="input" id="t-amount" type="tel" inputmode="decimal" value="${tpl ? tpl.amount : ''}" placeholder="0.00"></div>
+    <div class="field"><label>分类</label>
+      <select id="t-cat">${cats.filter(c => c.type === type).map(c => `<option value="${c.id}" ${tpl && tpl.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label>备注</label><input class="input" id="t-note" value="${tpl ? (tpl.note || '') : ''}" placeholder="可选"></div>
+    <button class="btn" id="t-save">保存</button>
+  `;
+
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+
+  let curType = type;
+  sheetBody.querySelector('#t-switch').addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    curType = b.dataset.t;
+    const typeCats = cats.filter(c => c.type === curType);
+    const sel = document.getElementById('t-cat');
+    sel.innerHTML = typeCats.map(c => `<option value="${c.id}">${c.icon} ${c.name}</option>`).join('');
+  });
+
+  document.getElementById('t-save').addEventListener('click', async () => {
+    const name = document.getElementById('t-name').value.trim();
+    const amount = parseFloat(document.getElementById('t-amount').value);
+    if (!name) { toast('请输入模板名称'); return; }
+    if (!amount || amount <= 0) { toast('请输入有效金额'); return; }
+    const t = tpl ? tpl : { id: uid(), sort: 999 };
+    t.name = name;
+    t.amount = Math.round(amount * 100) / 100;
+    t.type = curType;
+    t.categoryId = document.getElementById('t-cat').value;
+    t.note = document.getElementById('t-note').value.trim();
+    t.icon = getTplIcon(t);
+    await store.saveTemplate(t);
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+    await refreshData();
+    toast('已保存');
+    renderTemplates();
+  });
+}
+
+function getTplIcon(t) {
+  const cat = state.categories.find(c => c.id === t.categoryId);
+  if (cat) return cat.icon;
+  return t.type === 'income' ? '💰' : '📦';
+}
+
+// ---------- 账户管理 ----------
+async function renderAccounts() {
+  const content = document.getElementById('content');
+  const accounts = state.accounts;
+  const tx = state.txCache;
+
+  // 计算各账户余额
+  const balances = {};
+  accounts.forEach((a) => { balances[a.id] = a.initialBalance || 0; });
+  tx.forEach((t) => {
+    if (t.type === 'income') balances[t.accountId] = (balances[t.accountId] || 0) + t.amount;
+    else if (t.type === 'expense') balances[t.accountId] = (balances[t.accountId] || 0) - t.amount;
+    else if (t.type === 'transfer') {
+      balances[t.accountId] = (balances[t.accountId] || 0) - t.amount;
+      balances[t.toAccountId] = (balances[t.toAccountId] || 0) + t.amount;
+    }
+  });
+
+  content.innerHTML = `
+    ${pageHead('账户管理')}
+    <div class="card-title" style="margin-bottom:12px">账户管理</div>
+    ${accounts.map((a) => `
+      <div class="tx-item" style="padding:12px 4px" data-id="${a.id}">
+        <span class="tx-cat-ico" style="background:${a.color}22">${a.icon}</span>
+        <div class="tx-main">
+          <div class="tx-name">${a.name}</div>
+          <div class="tx-note">${a.type === 'cash' ? '现金' : a.type === 'bank' ? '银行卡' : '电子钱包'}</div>
+        </div>
+        <div class="tx-actions">
+          <button class="icon-btn" data-editacc="${a.id}">✏️</button>
+          <button class="icon-btn" data-delacc="${a.id}">🗑️</button>
+        </div>
+        <div class="tx-amount income">${fmtMoney(balances[a.id] || 0)}</div>
+      </div>`).join('')}
+    <button class="btn" id="add-account" style="margin-top:10px">＋ 添加账户</button>
+  `;
+
+  document.getElementById('add-account').addEventListener('click', () => showAccountForm(null));
+  content.querySelectorAll('[data-editacc]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const a = accounts.find((x) => x.id === b.dataset.editacc);
+      if (a) showAccountForm(a);
+    });
+  });
+  content.querySelectorAll('[data-delacc]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const a = accounts.find((x) => x.id === b.dataset.delacc);
+      if (!a) return;
+      if (confirm(`删除账户「${a.name}」？相关账单将移到默认账户`)) {
+        await store.deleteAccount(a.id);
+        await refreshData();
+        toast('已删除');
+        renderAccounts();
+      }
+    });
+  });
+  bindBack();
+}
+
+function showAccountForm(acc) {
+  const overlay = document.getElementById('record-overlay');
+  const sheetBody = document.getElementById('record-body');
+  const sheetTitle = document.getElementById('record-title');
+  sheetTitle.textContent = acc ? '编辑账户' : '添加账户';
+  sheetBody.innerHTML = `
+    <div class="field"><label>账户名称</label><input class="input" id="a-name" value="${acc ? acc.name : ''}" placeholder="如：现金、银行卡"></div>
+    <div class="field"><label>类型</label>
+      <select id="a-type">
+        <option value="cash" ${acc && acc.type === 'cash' ? 'selected' : ''}>现金</option>
+        <option value="bank" ${acc && acc.type === 'bank' ? 'selected' : ''}>银行卡</option>
+        <option value="e-wallet" ${acc && acc.type === 'e-wallet' ? 'selected' : ''}>电子钱包</option>
+      </select>
+    </div>
+    <div class="field"><label>初始余额</label><input class="input" id="a-balance" type="tel" inputmode="decimal" value="${acc && acc.initialBalance ? acc.initialBalance : ''}" placeholder="0.00"></div>
+    <div class="field"><label>图标</label>
+      <div class="cat-grid" id="a-icons">
+        ${['💵','💳','📱','💬','🏦','💰','👛','🏧'].map((ic) => `<div class="cat-cell ${acc && acc.icon === ic ? 'active' : ''}" data-ic="${ic}"><span class="c-ico">${ic}</span></div>`).join('')}
+      </div>
+    </div>
+    <div class="field"><label>颜色</label>
+      <div class="cat-grid" id="a-colors">
+        ${['#10b981','#3b82f6','#22c55e','#06b6d4','#8b5cf6','#f59e0b','#ec4899','#6366f1'].map((c) => `<div class="cat-cell ${acc && acc.color === c ? 'active' : ''}" data-c="${c}"><span class="c-ico" style="background:${c}"></span></div>`).join('')}
+      </div>
+    </div>
+    <button class="btn" id="a-save">保存</button>
+  `;
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+
+  let icon = acc ? acc.icon : '💵';
+  let color = acc ? acc.color : '#10b981';
+  sheetBody.querySelectorAll('#a-icons .cat-cell').forEach((c) => c.addEventListener('click', () => { icon = c.dataset.ic; renderSel('#a-icons', c, 'ic'); }));
+  sheetBody.querySelectorAll('#a-colors .cat-cell').forEach((c) => c.addEventListener('click', () => { color = c.dataset.c; renderSel('#a-colors', c, 'c'); }));
+
+  document.getElementById('a-save').addEventListener('click', async () => {
+    const name = document.getElementById('a-name').value.trim();
+    if (!name) { toast('请输入账户名称'); return; }
+    const type = document.getElementById('a-type').value;
+    const bal = parseFloat(document.getElementById('a-balance').value) || 0;
+    const accObj = acc ? acc : { id: uid(), initialBalance: bal, sort: (state.accounts.length || 0) + 1 };
+    accObj.name = name; accObj.type = type; accObj.icon = icon; accObj.color = color;
+    if (acc) accObj.initialBalance = bal;
+    await store.saveAccount(accObj);
+    await refreshData();
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+    toast('已保存');
+    renderAccounts();
+  });
+}
+
+function renderSel(sel, clicked, key) {
+  document.querySelectorAll(`${sel} .cat-cell`).forEach((c) => c.classList.remove('active'));
+  clicked.classList.add('active');
+}
+
+// ---------- 预算管理 ----------
+async function renderBudgets() {
+  const content = document.getElementById('content');
+  const catMap = state.categories;
+  const budgets = await store.listBudgets();
+  const tx = state.txCache;
+  const curMonth = monthOf(new Date());
+
+  // 本月各分类支出
+  const catExpense = {};
+  tx.forEach((t) => {
+    if (t.type !== 'expense' || monthOf(parseDate(t.date)) !== curMonth) return;
+    catExpense[t.categoryId] = (catExpense[t.categoryId] || 0) + t.amount;
+  });
+  let totalExpense = 0;
+  Object.values(catExpense).forEach((v) => { totalExpense += v; });
+
+  const budgetCards = budgets.map((b) => {
+    const spent = b.categoryId ? (catExpense[b.categoryId] || 0) : totalExpense;
+    const pct = b.limit > 0 ? (spent / b.limit) * 100 : 0;
+    const cat = b.categoryId ? catMap.find((c) => c.id === b.categoryId) : null;
+    const name = b.categoryId ? cat ? cat.name : '未知' : '总预算';
+    const icon = b.categoryId ? (cat ? cat.icon : '🎯') : '🎯';
+    const color = pct >= 100 ? 'danger' : pct >= 80 ? 'warn' : '';
+    return `<div class="card">
+      <div class="tx-item" style="padding:6px 0">
+        <span class="tx-cat-ico" style="background:#10b98122">${icon}</span>
+        <div class="tx-main"><div class="tx-name">${name}</div></div>
+        <div class="tx-actions">
+          <button class="icon-btn" data-editbudget="${b.id}">✏️</button>
+          <button class="icon-btn" data-delbudget="${b.id}">🗑️</button>
+        </div>
+      </div>
+      <div class="budget-progress">
+        <div class="budget-bar"><div class="budget-fill ${color}" style="width:${Math.min(pct, 100)}%"></div></div>
+      </div>
+      <div class="budget-meta">
+        <span>已用 ${fmtMoney(spent)}</span>
+        <span>${fmtMoney(spent)} / ${fmtMoney(b.limit)}</span>
+      </div>
+      <div class="budget-meta">
+        <span style="color:${pct >= 100 ? 'var(--danger)' : pct >= 80 ? 'var(--warn)' : 'var(--text-2)'}">${pct >= 100 ? '已超支！' : pct >= 80 ? `已用 ${pct.toFixed(0)}%，即将超支` : `剩余 ${fmtMoney(Math.max(b.limit - spent, 0))}`}</span>
+      </div>
+    </div>`;
+  }).join('');
+
+  content.innerHTML = `
+    ${pageHead('预算管理')}
+    <div class="card-title" style="margin-bottom:12px">预算管理 <small>${fmtMonthZh(curMonth)}</small></div>
+    ${budgetCards || '<div class="empty"><div class="e-ico">🎯</div><p>还没有设置预算</p></div>'}
+    <button class="btn" id="add-budget">＋ 添加预算</button>
+  `;
+
+  document.getElementById('add-budget').addEventListener('click', () => showBudgetForm(null));
+  content.querySelectorAll('[data-editbudget]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const bg = budgets.find((x) => x.id === b.dataset.editbudget);
+      if (bg) showBudgetForm(bg);
+    });
+  });
+  content.querySelectorAll('[data-delbudget]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      if (confirm('确定删除这个预算吗？')) {
+        await store.deleteBudget(b.dataset.delbudget);
+        toast('已删除');
+        renderBudgets();
+      }
+    });
+  });
+  bindBack();
+}
+
+function showBudgetForm(bg) {
+  const overlay = document.getElementById('record-overlay');
+  const sheetBody = document.getElementById('record-body');
+  const sheetTitle = document.getElementById('record-title');
+  const curMonth = monthOf(new Date());
+  const expenseCats = state.categories.filter((c) => c.type === 'expense');
+  sheetTitle.textContent = bg ? '编辑预算' : '添加预算';
+  sheetBody.innerHTML = `
+    <div class="field"><label>预算范围</label>
+      <select id="b-cat">
+        <option value="">总预算（所有支出）</option>
+        ${expenseCats.map((c) => `<option value="${c.id}" ${bg && bg.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}
+      </select>
+    </div>
+    <div class="field"><label>月份</label><input class="input" type="month" id="b-month" value="${bg ? bg.month : curMonth}"></div>
+    <div class="field"><label>预算金额（¥）</label><input class="input" id="b-limit" type="tel" inputmode="decimal" value="${bg ? bg.limit : ''}" placeholder="0.00"></div>
+    <button class="btn" id="b-save">保存</button>
+  `;
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  document.getElementById('b-save').addEventListener('click', async () => {
+    const limit = parseFloat(document.getElementById('b-limit').value);
+    if (!limit || limit <= 0) { toast('请输入有效预算金额'); return; }
+    const b = bg ? bg : { id: uid() };
+    b.categoryId = document.getElementById('b-cat').value || null;
+    b.month = document.getElementById('b-month').value;
+    b.limit = Math.round(limit * 100) / 100;
+    await store.saveBudget(b);
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+    toast('已保存');
+    renderBudgets();
+  });
+}
+
+// ---------- 周期账单 ----------
+async function renderRecurring() {
+  const content = document.getElementById('content');
+  const recurring = await store.listRecurring();
+  const catMap = state.categories;
+
+  content.innerHTML = `
+    ${pageHead('周期账单')}
+    <div class="card-title" style="margin-bottom:12px">周期账单</div>
+    <div class="hint" style="margin-bottom:12px">房租、会员费等会自动重复的账单。生成周期账单时，会自动记一笔。</div>
+    ${recurring.map((r) => {
+      const cat = r.categoryId ? catMap.find((c) => c.id === r.categoryId) : null;
+      const freqName = { daily: '每天', weekly: '每周', monthly: '每月', yearly: '每年' }[r.freq] || r.freq;
+      return `<div class="card">
+        <div class="tx-item" style="padding:6px 0">
+          <span class="tx-cat-ico" style="background:${(cat ? cat.color : '#8b5cf6')}22">${cat ? cat.icon : '🔁'}</span>
+          <div class="tx-main">
+            <div class="tx-name">${r.note || (cat ? cat.name : '周期账单')} · ${freqName}</div>
+            <div class="tx-note">下次：${r.nextDate || '未设置'} ${r.type === 'income' ? '收入' : r.type === 'expense' ? '支出' : ''}</div>
+          </div>
+          <div class="tx-amount ${r.type}">${r.type === 'income' ? '+' : r.type === 'expense' ? '-' : ''}${fmtMoney(r.amount)}</div>
+        </div>
+        <div class="tx-actions" style="gap:10px">
+          <button class="btn ghost" style="flex:1;width:auto;padding:9px" data-gen="${r.id}">立即生成一笔</button>
+          <button class="btn danger" style="flex:0 0 auto;width:auto;padding:9px" data-delrec="${r.id}">删除</button>
+        </div>
+      </div>`;
+    }).join('') || '<div class="empty"><div class="e-ico">🔁</div><p>还没有周期账单</p></div>'}
+    <button class="btn" id="add-recurring">＋ 添加周期账单</button>
+  `;
+
+  document.getElementById('add-recurring').addEventListener('click', () => showRecurringForm(null));
+  content.querySelectorAll('[data-gen]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const r = recurring.find((x) => x.id === b.dataset.gen);
+      if (!r) return;
+      await store.generateFromRecurring(r, todayStr());
+      await refreshData();
+      toast('已生成一笔账单');
+      renderRecurring();
+    });
+  });
+  content.querySelectorAll('[data-delrec]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      if (confirm('确定删除这个周期账单吗？')) {
+        await store.deleteRecurring(b.dataset.delrec);
+        toast('已删除');
+        renderRecurring();
+      }
+    });
+  });
+  bindBack();
+}
+
+function showRecurringForm(r) {
+  const overlay = document.getElementById('record-overlay');
+  const sheetBody = document.getElementById('record-body');
+  const sheetTitle = document.getElementById('record-title');
+  const expenseCats = state.categories.filter((c) => c.type === 'expense');
+  const incomeCats = state.categories.filter((c) => c.type === 'income');
+  const allCats = [...expenseCats, ...incomeCats];
+  const accOpts = state.accounts.map((a) => `<option value="${a.id}" ${r && r.accountId === a.id ? 'selected' : ''}>${a.icon} ${a.name}</option>`).join('');
+
+  sheetTitle.textContent = r ? '编辑周期账单' : '添加周期账单';
+  sheetBody.innerHTML = `
+    <div class="type-switch" id="r-switch">
+      <button class="${r && r.type === 'expense' ? 'active' : !r ? 'active' : ''}" data-t="expense">支出</button>
+      <button class="${r && r.type === 'income' ? 'active' : ''}" data-t="income">收入</button>
+    </div>
+    <div class="field"><label>金额（¥）</label><input class="input" id="r-amount" type="tel" inputmode="decimal" value="${r ? r.amount : ''}" placeholder="0.00"></div>
+    <div class="field"><label>分类</label><select id="r-cat">${allCats.map((c) => `<option value="${c.id}" ${r && r.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}</select></div>
+    <div class="field"><label>账户</label><select id="r-account">${accOpts}</select></div>
+    <div class="field"><label>周期</label><select id="r-freq">
+      <option value="daily" ${r && r.freq === 'daily' ? 'selected' : ''}>每天</option>
+      <option value="weekly" ${r && r.freq === 'weekly' ? 'selected' : ''}>每周</option>
+      <option value="monthly" ${r && r.freq === 'monthly' ? 'selected' : ''}>每月</option>
+      <option value="yearly" ${r && r.freq === 'yearly' ? 'selected' : ''}>每年</option>
+    </select></div>
+    <div class="field"><label>下次生成日期</label><input class="input" type="date" id="r-next" value="${r ? r.nextDate : todayStr()}"></div>
+    <div class="field"><label>备注</label><input class="input" id="r-note" value="${r ? r.note || '' : ''}" placeholder="如：每月房租"></div>
+    <button class="btn" id="r-save">保存</button>
+  `;
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+
+  let type = r ? r.type : 'expense';
+  sheetBody.querySelector('#r-switch').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    type = b.dataset.t;
+    document.querySelectorAll('#r-switch button').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+  });
+
+  document.getElementById('r-save').addEventListener('click', async () => {
+    const amount = parseFloat(document.getElementById('r-amount').value);
+    if (!amount || amount <= 0) { toast('请输入有效金额'); return; }
+    const rec = r ? r : { id: uid(), createdAt: Date.now() };
+    rec.type = type;
+    rec.amount = Math.round(amount * 100) / 100;
+    rec.categoryId = document.getElementById('r-cat').value;
+    rec.accountId = document.getElementById('r-account').value;
+    rec.freq = document.getElementById('r-freq').value;
+    rec.nextDate = document.getElementById('r-next').value;
+    rec.note = document.getElementById('r-note').value.trim();
+    await store.saveRecurring(rec);
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+    toast('已保存');
+    renderRecurring();
+  });
+}
+
+// ---------- 数据备份 ----------
+function renderBackup() {
+  const content = document.getElementById('content');
+  content.innerHTML = `
+    ${pageHead('数据备份')}
+    <div class="card">
+      <div class="card-title">数据备份</div>
+      <div class="hint" style="margin-bottom:14px">所有数据都保存在手机本地。为防止误删或换手机，建议定期导出备份。</div>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button class="btn" id="export-json">导出备份</button>
+        <button class="btn" id="export-csv">导出 CSV</button>
+      </div>
+      <button class="btn ghost" id="import-json">导入备份</button>
+      <input type="file" id="import-file" accept=".json" style="display:none">
+    </div>
+    <div class="card">
+      <div class="card-title">危险操作</div>
+      <button class="btn danger" id="reset-all">清空所有数据</button>
+      <div class="hint">清空后不可恢复，请先导出备份。</div>
+    </div>
+  `;
+
+  document.getElementById('export-json').addEventListener('click', async () => {
+    const json = await store.exportAll();
+    downloadFile('记账本备份.json', json, 'application/json');
+    toast('备份已导出');
+  });
+
+  document.getElementById('export-csv').addEventListener('click', async () => {
+    const csv = exportCSV();
+    downloadFile('记账本账单.csv', csv, 'text/csv;charset=utf-8');
+    toast('CSV 已导出');
+  });
+
+  document.getElementById('import-json').addEventListener('click', () => {
+    document.getElementById('import-file').click();
+  });
+  document.getElementById('import-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      if (!confirm('导入将覆盖当前所有数据，确定继续吗？')) return;
+      await store.importAll(text);
+      await refreshData();
+      toast('导入成功');
+      renderBackup();
+    } catch (err) {
+      toast('导入失败：' + err.message);
+    }
+    e.target.value = '';
+  });
+
+  document.getElementById('reset-all').addEventListener('click', async () => {
+    if (!confirm('确定清空所有数据吗？此操作不可恢复！')) return;
+    if (!confirm('再次确认：真的要清空所有数据吗？')) return;
+    await store.resetAll();
+    await refreshData();
+    toast('已清空');
+    renderBackup();
+  });
+  bindBack();
+}
+
+function exportCSV() {
+  const catMap = state.categories;
+  const accMap = state.accounts;
+  const rows = [['日期', '时间', '类型', '分类', '账户', '金额', '备注']];
+  const tx = [...state.txCache].sort((a, b) => (a.date < b.date ? 1 : -1));
+  tx.forEach((t) => {
+    const cat = t.type === 'transfer' ? '转账' : (catMap[t.categoryId] ? catMap[t.categoryId].name : '未分类');
+    const acc = t.type === 'transfer' ? `${accMap[t.accountId]?.name || ''}→${accMap[t.toAccountId]?.name || ''}` : (accMap[t.accountId]?.name || '');
+    const typeName = t.type === 'income' ? '收入' : t.type === 'expense' ? '支出' : '转账';
+    const sign = t.type === 'income' ? '' : '-';
+    rows.push([t.date, t.time || '', typeName, cat, acc, sign + t.amount, (t.note || '').replace(/,/g, '，')]);
+  });
+  return rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+}
+
+function downloadFile(filename, content, mime) {
+  const blob = new Blob(['\uFEFF' + content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// ---------- 关于 ----------
+function renderAbout() {
+  const content = document.getElementById('content');
+  content.innerHTML = `
+    ${pageHead('关于')}
+    <div class="card" style="text-align:center">
+      <div style="font-size:48px;margin-bottom:8px">📒</div>
+      <div style="font-size:20px;font-weight:700">记账本</div>
+      <div class="hint" style="margin-top:6px">本地记账 · 不上传云端</div>
+      <div class="hint" style="margin-top:4px">版本 1.0.0</div>
+    </div>
+    <div class="menu-list">
+      <div class="menu-item" data-about="addhome"><span class="m-ico" style="background:#d1fae5">📲</span><span class="m-label">添加到主屏幕</span><span class="m-arrow">›</span></div>
+    </div>
+    <div class="hint" style="text-align:center;padding:16px">所有数据仅保存在本机浏览器中<br>不连接服务器，不上传任何内容</div>
+  `;
+  content.querySelector('[data-about="addhome"]').addEventListener('click', () => {
+    toast('在浏览器菜单中找到「添加到主屏幕」或「安装应用」即可');
+  });
+  bindBack();
+}

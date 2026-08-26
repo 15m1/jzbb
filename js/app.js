@@ -1,0 +1,726 @@
+// 记账本 —— 本地记账应用（数据不上传云端）
+import * as db from './db.js';
+import * as store from './store.js';
+import { ensureDefaults } from './defaults.js';
+import { fmtMoney, todayStr, nowTime, uid, pad, parseDate, currentMonth, monthOf, fmtMonthZh, fmtDateZh, fmtDateShort, weekdayZh, sanitizeMoney, getRecentCatIds, touchRecentCat } from './util.js';
+import * as charts from './charts.js';
+import { renderHome } from './views/home.js';
+import { renderList } from './views/list.js';
+import { renderStats } from './views/stats.js';
+import { renderMore } from './views/more.js';
+
+const content = document.getElementById('content');
+const topbarTitle = document.getElementById('topbar-title');
+const topbarActions = document.getElementById('topbar-actions');
+
+let currentTab = 'home';
+let editState = null; // 正在编辑的账单
+let currentTemplate = null; // 当前记账使用的模板
+let currentRecordCat = null; // 当前记账表单选中的分类 id
+
+// ---------- 全局状态 ----------
+export const state = {
+  accounts: [],
+  categories: [],
+  txCache: [], // 全部账单，内存缓存
+  templates: [], // 记账模板
+  month: currentMonth(), // 当前查看的月份
+};
+
+// PWA 安装事件状态（在 init 时尽早捕获）
+export const install = {
+  deferredPrompt: null,
+  canInstall: false,
+};
+
+export function setupInstallCapture() {
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  install.isIOS = isIOS;
+  // 桌面/Android Chrome 通过 beforeinstallprompt 判断
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    install.deferredPrompt = e;
+    install.canInstall = true;
+    const hook = document.getElementById('install-hook');
+    if (hook) renderInstallHookInto(hook);
+  });
+  // iOS 没有该事件，直接标记为可安装
+  if (isIOS) {
+    install.canInstall = true;
+  }
+}
+
+export async function refreshData() {
+  state.accounts = await store.listAccounts();
+  state.categories = await store.listCategories();
+  state.txCache = await store.listTransactions();
+  state.templates = await store.listTemplates();
+  state.txCache.sort((a, b) => (b.date + (b.time || '')) < (a.date + (a.time || '')) ? -1 : 1);
+}
+
+export function currentAccountMap() {
+  const m = {};
+  state.accounts.forEach((a) => { m[a.id] = a; });
+  return m;
+}
+export function currentCatMap() {
+  const m = {};
+  state.categories.forEach((c) => { m[c.id] = c; });
+  return m;
+}
+
+// ---------- Tab 切换 ----------
+export function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab-btn[data-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  document.querySelectorAll('.tab-fab').forEach((b) => b.classList.toggle('active', false));
+  render();
+}
+
+function render() {
+  if (currentTab === 'home') renderHome();
+  else if (currentTab === 'list') renderList();
+  else if (currentTab === 'stats') renderStats();
+  else if (currentTab === 'more') renderMore();
+}
+
+// ---------- Toast ----------
+let toastTimer;
+export function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+// ---------- 记账弹层 ----------
+const overlay = document.getElementById('record-overlay');
+const sheetBody = document.getElementById('record-body');
+const sheetTitle = document.getElementById('record-title');
+
+export function openRecord(editTx, template) {
+  editState = editTx || null;
+  sheetTitle.textContent = editTx ? '编辑账单' : (template ? template.name || '记一笔' : '记一笔');
+  buildRecordForm(editTx, template || null);
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  setTimeout(() => {
+    const amt = document.getElementById('amount-input');
+    if (amt) amt.focus();
+  }, 250);
+}
+
+export function closeRecord() {
+  overlay.hidden = true;
+  document.body.style.overflow = '';
+  editState = null;
+  currentTemplate = null;
+}
+
+document.getElementById('record-close').addEventListener('click', closeRecord);
+document.getElementById('record-overlay').addEventListener('click', (e) => {
+  if (e.target === overlay) closeRecord();
+});
+
+// 根据类型分类返回模板图标
+function getTemplateIcon(type, categoryId) {
+  if (type === 'income') return '💰';
+  const cat = state.categories.find((c) => c.id === categoryId);
+  return cat ? cat.icon : '📦';
+}
+
+// 记账表单
+function buildRecordForm(editTx, template) {
+  currentTemplate = template || null;
+  let type = editTx ? editTx.type : template ? template.type : 'expense';
+  let amount = editTx ? String(editTx.amount) : template ? String(template.amount || '') : '';
+  let categoryId = editTx ? editTx.categoryId : template ? template.categoryId : null;
+  currentRecordCat = categoryId;
+  let parentNavId = ''; // 当前展示二级分类时所属的一级分类 id（仅导航用）
+  let accountId = editTx ? editTx.accountId : (state.accounts[0] ? state.accounts[0].id : 'default');
+  let toAccountId = editTx ? (editTx.toAccountId || '') : '';
+  let date = editTx ? editTx.date : todayStr();
+  let time = editTx ? (editTx.time || nowTime()) : nowTime();
+  let note = editTx ? (editTx.note || '') : template ? (template.note || '') : '';
+
+  const render = () => {
+    // 上级分类：编辑时若选中二级分类，按钮显示二级分类；否则按当前 categoryId 显示
+    sheetBody.innerHTML = `
+      <div class="type-switch" id="type-switch">
+        <button class="${type === 'expense' ? 'active' : ''}" data-t="expense">支出</button>
+        <button class="${type === 'income' ? 'active' : ''}" data-t="income">收入</button>
+        <button class="${type === 'transfer' ? 'active' : ''}" data-t="transfer">转账</button>
+      </div>
+
+      <div class="amount-input-wrap">
+        <span class="yen">¥</span>
+        <input class="amount-input" id="amount-input" type="tel" inputmode="decimal" placeholder="0.00" value="${amount}">
+      </div>
+
+      <div id="cat-area"></div>
+
+      <div class="select-row" id="acct-row"></div>
+
+      <div class="field">
+        <label>日期与时间</label>
+        <div class="select-row">
+          <input class="input" type="date" id="f-date" value="${date}">
+          <input class="input" type="time" id="f-time" value="${time}">
+        </div>
+      </div>
+
+      <div class="field">
+        <label>备注</label>
+        <textarea id="f-note" placeholder="添加备注…">${note}</textarea>
+      </div>
+      ${type !== 'transfer' ? `
+      <button class="btn ghost btn-save-template" id="btn-template" style="margin-top:4px">☆ 存为记账模板</button>` : ''}
+    `;
+
+    // 存为模板
+    const tplBtn = sheetBody.querySelector('#btn-template');
+    if (tplBtn) {
+      tplBtn.addEventListener('click', async () => {
+        if (editState) { toast('编辑账单时不能存模板'); return; }
+        const amt = parseFloat((document.getElementById('amount-input') || { value: '' }).value);
+        if (!amt || amt <= 0) { toast('请先填写有效金额再存为模板'); return; }
+        const activeCat = document.querySelector('#cat-area .cat-cell.active');
+        const cid = activeCat ? activeCat.dataset.id : null;
+        const name = (document.getElementById('f-note') ? document.getElementById('f-note').value.trim() : '') || '快捷账单';
+        const tpl = {
+          id: uid(),
+          name,
+          icon: getTemplateIcon(type, cid),
+          type,
+          amount: Math.round(amt * 100) / 100,
+          categoryId: cid,
+          note: (document.getElementById('f-note') ? document.getElementById('f-note').value.trim() : ''),
+          sort: 999,
+        };
+        await store.saveTemplate(tpl);
+        toast('已保存为模板');
+      });
+    }
+
+    // 类型切换
+    sheetBody.querySelector('#type-switch').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      type = b.dataset.t;
+      if (type === 'transfer' && amount === '') amount = '';
+      // 切换类型后重置分类选择（支出/收入分类不同）
+      categoryId = null;
+      currentRecordCat = null;
+      parentNavId = '';
+      render();
+      document.getElementById('amount-input').focus();
+    });
+
+    // 金额输入过滤
+    const amtInput = document.getElementById('amount-input');
+    amtInput.addEventListener('input', (e) => {
+      e.target.value = sanitizeMoney(e.target.value);
+      amount = e.target.value;
+    });
+
+    // 分类入口（点击弹出全屏分类选择器）
+    const catArea = document.getElementById('cat-area');
+    if (type === 'transfer') {
+      catArea.innerHTML = '';
+    } else {
+      const selC = state.categories.find((c) => c.id === categoryId);
+      const selName = selC ? selC.name : '选择分类';
+      const selIcon = selC ? selC.icon : '🗂️';
+      const selColor = selC ? selC.color : '#9ca3af';
+      catArea.innerHTML = `
+        <div class="field">
+          <label>分类</label>
+          <button class="cat-entry" id="cat-entry">
+            <span class="ce-ico" style="background:${selColor}22">${selIcon}</span>
+            <span class="ce-name">${selName}</span>
+            <span class="ce-caret">›</span>
+          </button>
+        </div>`;
+      // 点击入口 -> 打开全屏分类选择器
+      catArea.querySelector('#cat-entry').addEventListener('click', () => {
+        openCategoryPicker(type, categoryId, (pickedId) => {
+          categoryId = pickedId;
+          currentRecordCat = pickedId;
+          parentNavId = '';
+          touchRecentCat(type, pickedId);
+          render();
+        });
+        /* 原内嵌逻辑退出 */
+      });
+    }
+
+    // 账户区
+    const acctRow = document.getElementById('acct-row');
+    const accOpts = state.accounts.map((a) => `<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+    if (type === 'transfer') {
+      acctRow.innerHTML = `
+        <div>
+          <label>转出账户</label>
+          <select id="f-from">${accOpts}</select>
+        </div>
+        <div>
+          <label>转入账户</label>
+          <select id="f-to">${accOpts}</select>
+        </div>`;
+      const from = document.getElementById('f-from');
+      const to = document.getElementById('f-to');
+      from.value = accountId || (state.accounts[0] ? state.accounts[0].id : '');
+      to.value = toAccountId || (state.accounts[1] ? state.accounts[1].id : '');
+      // 防止相同账户
+      const fix = () => {
+        if (from.value === to.value) {
+          const other = state.accounts.find((a) => a.id !== from.value);
+          if (other) to.value = other.id;
+        }
+      };
+      from.addEventListener('change', () => { accountId = from.value; fix(); });
+      to.addEventListener('change', () => { toAccountId = to.value; fix(); });
+    } else {
+      acctRow.innerHTML = `
+        <div class="select-row">
+          <div>
+            <label>账户</label>
+            <select id="f-account">${accOpts}</select>
+          </div>
+        </div>`;
+      const sel = document.getElementById('f-account');
+      sel.value = accountId;
+      sel.addEventListener('change', () => { accountId = sel.value; });
+    }
+
+    document.getElementById('f-date').addEventListener('change', (e) => { date = e.target.value; });
+    document.getElementById('f-time').addEventListener('change', (e) => { time = e.target.value; });
+    document.getElementById('f-note').addEventListener('input', (e) => { note = e.target.value; });
+  };
+
+  render();
+}
+
+// 保存账单
+document.getElementById('record-save').addEventListener('click', async () => {
+  const amt = parseFloat((document.getElementById('amount-input') || { value: '' }).value);
+  if (!amt || amt <= 0) { toast('请输入有效金额'); return; }
+  const date = document.getElementById('f-date') ? document.getElementById('f-date').value : todayStr();
+  const time = document.getElementById('f-time') ? document.getElementById('f-time').value : nowTime();
+  const note = document.getElementById('f-note') ? document.getElementById('f-note').value.trim() : '';
+
+  let type = 'expense';
+  const activeType = document.querySelector('#type-switch button.active');
+  if (activeType) type = activeType.dataset.t;
+
+  let categoryId = currentRecordCat;
+  if (type === 'transfer') categoryId = null;
+
+  let accountId = 'default';
+  const fAcc = document.getElementById('f-account');
+  if (fAcc) accountId = fAcc.value;
+  let toAccountId = '';
+  const fTo = document.getElementById('f-to');
+  if (fTo) toAccountId = fTo.value;
+
+  const tx = {
+    id: editState ? editState.id : uid(),
+    type,
+    amount: Math.round(amt * 100) / 100,
+    categoryId,
+    accountId,
+    toAccountId,
+    date,
+    time,
+    note,
+    tags: editState ? (editState.tags || []) : [],
+    createdAt: editState ? editState.createdAt : Date.now(),
+  };
+  await store.saveTransaction(tx);
+  // 记录最近使用分类（并把一级分类也记为最近，便于下次直接找到）
+  if (categoryId && type !== 'transfer') {
+    const selCat = state.categories.find((c) => c.id === categoryId);
+    if (selCat) {
+      touchRecentCat(type, selCat.id);
+      if (selCat.parentId) touchRecentCat(type, selCat.parentId);
+    }
+  }
+  await refreshData();
+  closeRecord();
+  toast('已保存');
+  render();
+});
+
+// ---------- 全屏分类选择器 ----------
+let catPickerState = null; // { type, selectedId, onPick, activeLeft }
+function openCategoryPicker(type, selectedId, onPick) {
+  catPickerState = { type, selectedId, onPick, activeLeft: 'recent' };
+  buildCatPicker();
+  const overlay = document.getElementById('catpicker-overlay');
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function closeCatPicker() {
+  const overlay = document.getElementById('catpicker-overlay');
+  overlay.hidden = true;
+  document.body.style.overflow = '';
+  catPickerState = null;
+}
+
+function buildCatPicker() {
+  const selectedId = catPickerState.selectedId;
+  const body = document.getElementById('catpicker-body');
+  const curType = catPickerState.type;
+  const parents = state.categories.filter((c) => c.type === curType && !c.parentId);
+  const subOf = (pid) => state.categories.filter((c) => c.type === curType && c.parentId === pid);
+
+  // 当前左侧选中的项：'recent' 表示最近使用；否则为一级分类 id
+  let activeLeft = catPickerState.activeLeft;
+  if (!activeLeft) {
+    if (selectedId) {
+      const selCat = state.categories.find((c) => c.id === selectedId);
+      activeLeft = selCat ? (selCat.parentId || selCat.id) : (parents[0] ? parents[0].id : 'recent');
+    } else {
+      activeLeft = 'recent';
+    }
+    catPickerState.activeLeft = activeLeft;
+  }
+
+  // 右侧内容（根据需要更新）
+  function renderRight() {
+    const sel = catPickerState.selectedId;
+    const aL = catPickerState.activeLeft === 'recent' ? 'recent' : catPickerState.activeLeft;
+    let rightHtml;
+    if (aL === 'recent') {
+      const recentIds = getRecentCatIds(catPickerState.type, 12);
+      const recentCats = recentIds.map((id) => state.categories.find((c) => c.id === id)).filter(Boolean);
+      rightHtml = `
+        <div class="cp-right-head"><span class="crh-ico">🔥</span><span class="crh-name">最近使用</span></div>
+        <div class="cp-grid">
+          ${recentCats.length ? recentCats.map((s) => `
+            <div class="cp-cell ${s.id === sel ? 'selected' : ''}" data-cat="${s.id}">
+              <span class="cp-ico" style="background:${s.color}22">${s.icon}</span>
+              <span class="cp-name">${s.name}</span>
+            </div>`).join('') : '<div class="cp-empty">暂无最近使用</div>'}
+        </div>`;
+    } else {
+      const curParent = parents.find((p) => p.id === aL);
+      const subs = curParent ? subOf(curParent.id) : [];
+      rightHtml = curParent ? `
+        <div class="cp-right-head">
+          <span class="crh-ico" style="background:${curParent.color}22">${curParent.icon}</span>
+          <span class="crh-name">${curParent.name}</span>
+        </div>
+        <div class="cp-grid">
+          <div class="cp-cell ${sel === curParent.id ? 'selected' : ''}" data-cat="${curParent.id}">
+            <span class="cp-ico" style="background:${curParent.color}22">${curParent.icon}</span>
+            <span class="cp-name">${curParent.name}</span>
+          </div>
+          ${subs.map((s) => `
+            <div class="cp-cell ${s.id === sel ? 'selected' : ''}" data-cat="${s.id}">
+              <span class="cp-ico" style="background:${s.color}22">${s.icon}</span>
+              <span class="cp-name">${s.name}</span>
+            </div>`).join('')}
+        </div>` : '<div class="cp-empty">暂无分类</div>';
+    }
+    const right = body.querySelector('#cp-right');
+    right.innerHTML = rightHtml;
+    // 绑定右侧选中
+    right.querySelectorAll('.cp-cell[data-cat]').forEach((cell) => {
+      cell.addEventListener('click', () => {
+        catPickerState.onPick(cell.dataset.cat);
+        closeCatPicker();
+      });
+    });
+  }
+
+  // 更新左侧高亮
+  function renderLeftActive() {
+    const aL = catPickerState.activeLeft;
+    body.querySelectorAll('.cp-parent[data-parent]').forEach((item) => {
+      item.classList.toggle('active', item.dataset.parent === aL);
+    });
+  }
+
+  // 构建初始骨架
+  const parentListHtml = parents.map((p) => `
+    <div class="cp-parent" data-parent="${p.id}">
+      <span class="cpp-name">${p.name}</span>
+    </div>`).join('');
+
+  body.innerHTML = `
+    <div class="catpicker-tabs" id="cp-tabs">
+      <button class="${curType === 'expense' ? 'active' : ''}" data-t="expense">支出</button>
+      <button class="${curType === 'income' ? 'active' : ''}" data-t="income">收入</button>
+    </div>
+    <div class="cp-split">
+      <div class="cp-left" id="cp-left">
+        <div class="cp-parent" data-parent="recent">
+          <span class="cpp-name">最近使用</span>
+        </div>
+        ${parentListHtml}
+      </div>
+      <div class="cp-right" id="cp-right"></div>
+    </div>
+    <button class="cp-add" id="cp-add">＋ 添加分类</button>
+  `;
+
+  // 左侧点击（只切高亮 + 更新右侧，不重建左侧，保留滚动位置）
+  body.querySelectorAll('.cp-parent[data-parent]').forEach((item) => {
+    item.addEventListener('click', () => {
+      catPickerState.activeLeft = item.dataset.parent;
+      renderLeftActive();
+      renderRight();
+    });
+  });
+
+  // 右侧交互依赖 renderRight 绑定
+
+  // 切换类型
+  body.querySelector('#cp-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    catPickerState.type = b.dataset.t;
+    delete catPickerState.activeLeft;
+    buildCatPicker(); // 类型变化需重建
+  });
+
+  // 添加分类 -> 跳转分类管理
+  body.querySelector('#cp-add').addEventListener('click', () => {
+    closeCatPicker();
+    switchTab('more');
+    setTimeout(() => openCategoryManager(), 100);
+  });
+
+  // 初始渲染右侧
+  renderRight();
+  renderLeftActive();
+}
+
+// 顶部切换与关闭（绑定一次）
+document.getElementById('catpicker-close').addEventListener('click', closeCatPicker);
+document.getElementById('catpicker-overlay').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('catpicker-overlay')) closeCatPicker();
+});
+document.getElementById('catpicker-confirm').addEventListener('click', () => {
+  // 确认：若无已选二级分类，用当前选中的一级分类或无分类
+  const sel = catPickerState ? catPickerState.selectedId : null;
+  catPickerState && catPickerState.onPick(sel);
+  closeCatPicker();
+});
+
+// ---------- 分类管理 ----------
+let catManageState = null;
+function openCategoryManager() {
+  catManageState = { type: 'expense', parentId: '', editingId: null, name: '', icon: '📦', color: '#6b7280' };
+  buildCatManager();
+}
+
+function buildCatManager() {
+  sheetTitle.textContent = '分类管理';
+  // 先显示弹层，否则内容显示但弹层仍隐藏
+  overlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+
+  const render = () => {
+    const type = catManageState.type;
+    // 当前查看层级的一级分类（空 = 查看所有一级分类）
+    const viewParentId = catManageState.viewParentId || '';
+    const isViewingSub = !!viewParentId;
+
+    // 列表：一级分类 或 某分类下的二级分类
+    const listed = isViewingSub
+      ? state.categories.filter((c) => c.type === type && c.parentId === viewParentId)
+      : state.categories.filter((c) => c.type === type && !c.parentId);
+    const listLabel = isViewingSub
+      ? `「${(state.categories.find((c) => c.id === viewParentId) || {}).name || ''}」下的二级分类`
+      : '一级分类';
+
+    const icons = ['🍜','🚌','🛍️','🏠','🎮','💊','📚','🎁','📱','✈️','💰','🏆','📈','💼','🧧','🐱','🐶','👶','💄','📦','⚽','🎬','🎵','☕','🚕','🧾','💡','🚿','🧺','🎓'];
+    const colors = ['#f97316','#3b82f6','#ec4899','#8b5cf6','#f59e0b','#ef4444','#14b8a6','#06b6d4','#6366f1','#10b981','#22c55e','#84cc16'];
+
+    sheetBody.innerHTML = `
+      <div class="type-switch" id="cm-switch">
+        <button class="${type === 'expense' ? 'active' : ''}" data-t="expense">支出</button>
+        <button class="${type === 'income' ? 'active' : ''}" data-t="income">收入</button>
+      </div>
+
+      <div class="field">
+        <label>${isViewingSub ? '新增二级分类' : '新增/编辑一级分类'}</label>
+        <div class="select-row">
+          <input class="input" id="cm-name" placeholder="分类名称" value="${catManageState.name}">
+          <button class="btn" style="flex:0 0 auto;width:80px" id="cm-save">${catManageState.editingId ? '更新' : '添加'}</button>
+        </div>
+        ${isViewingSub ? `<div class="hint" style="margin-top:6px">将添加到 「${(state.categories.find((c) => c.id === viewParentId) || {}).name}」</div>` : ''}
+      </div>
+
+      <div class="field">
+        <label>图标</label>
+        <div class="cat-grid" id="cm-icons">${icons.map((ic) => `<div class="cat-cell ${ic === catManageState.icon ? 'active' : ''}" data-icon="${ic}"><span class="c-ico">${ic}</span></div>`).join('')}</div>
+      </div>
+      <div class="field">
+        <label>颜色</label>
+        <div class="cat-grid" id="cm-colors">${colors.map((c) => `<div class="cat-cell ${c === catManageState.color ? 'active' : ''}" data-color="${c}"><span class="c-ico" style="background:${c}"></span></div>`).join('')}</div>
+      </div>
+
+      <div class="field">
+        <label>${listLabel}（点击编辑 · 点➜进入子分类 · 长按删除）</label>
+        ${isViewingSub ? `<button class="btn ghost" id="cm-back" style="width:auto;padding:8px 14px;margin-bottom:10px">‹ 返回一级分类</button>` : ''}
+        <div class="cat-grid" id="cm-list">${listed.map((c) => {
+          const hasChildren = state.categories.some((x) => x.parentId === c.id);
+          return `
+            <div class="cat-cell" data-edit="${c.id}">
+              <span class="c-ico" style="background:${c.color}22">${c.icon}</span>
+              <span class="c-name">${c.name}</span>
+              ${hasChildren ? '<span class="c-name" style="color:var(--text-3)">›</span>' : ''}
+            </div>`;
+        }).join('')}
+        </div>
+      </div>
+    `;
+
+    sheetBody.querySelector('#cm-switch').addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      catManageState.type = b.dataset.t; catManageState.name = ''; catManageState.icon = '📦'; catManageState.color = '#6b7280'; catManageState.editingId = null; catManageState.viewParentId = ''; catManageState.parentId = '';
+      render();
+    });
+
+    sheetBody.querySelector('#cm-save').addEventListener('click', async () => {
+      const name = document.getElementById('cm-name').value.trim();
+      if (!name) { toast('请输入分类名称'); return; }
+      const parentId = isViewingSub ? viewParentId : catManageState.parentId;
+      if (catManageState.editingId) {
+        const c = state.categories.find((x) => x.id === catManageState.editingId);
+        if (c) { c.name = name; c.icon = catManageState.icon; c.color = catManageState.color; await store.saveCategory(c); }
+        catManageState.editingId = null;
+      } else {
+        await store.saveCategory({ id: uid(), type: catManageState.type, name, icon: catManageState.icon, color: catManageState.color, parentId: parentId || '', sort: 999 });
+      }
+      catManageState.name = '';
+      await refreshData();
+      render();
+      toast('已保存');
+    });
+
+    sheetBody.querySelectorAll('#cm-icons .cat-cell').forEach((cell) => {
+      cell.addEventListener('click', () => { catManageState.icon = cell.dataset.icon; render(); });
+    });
+    sheetBody.querySelectorAll('#cm-colors .cat-cell').forEach((cell) => {
+      cell.addEventListener('click', () => { catManageState.color = cell.dataset.color; render(); });
+    });
+
+    const back = sheetBody.querySelector('#cm-back');
+    if (back) back.addEventListener('click', () => { catManageState.viewParentId = ''; catManageState.parentId = ''; render(); });
+
+    sheetBody.querySelectorAll('#cm-list .cat-cell').forEach((cell) => {
+      cell.addEventListener('click', async () => {
+        const c = state.categories.find((x) => x.id === cell.dataset.edit);
+        if (!c) return;
+        if (!isViewingSub) {
+          const hasChildren = state.categories.some((x) => x.parentId === c.id);
+          if (hasChildren) {
+            // 进入二级分类视图
+            catManageState.viewParentId = c.id;
+            catManageState.parentId = c.id;
+            catManageState.name = '';
+            catManageState.editingId = null;
+            catManageState.icon = '📦';
+            catManageState.color = '#6b7280';
+            render();
+            return;
+          }
+        }
+        // 编辑当前分类
+        catManageState.editingId = c.id; catManageState.name = c.name; catManageState.icon = c.icon; catManageState.color = c.color;
+        render();
+      });
+      cell.addEventListener('contextmenu', async (e) => {
+        e.preventDefault();
+        const c = state.categories.find((x) => x.id === cell.dataset.edit);
+        if (!c) return;
+        if (confirm(`删除分类「${c.name}」？${c.parentId ? '' : '其下二级分类也会一并删除。'}账单将保留但该分类清空`)) {
+          await store.deleteCategory(c.id);
+          await refreshData();
+          render();
+        }
+      });
+    });
+  };
+  render();
+}
+
+// 供 more.js 调用
+export function openCategoryManagerPublic() { openCategoryManager(); }
+
+// ---------- 导出编辑/删除供其他视图使用 ----------
+export function getCurrentTab() { return currentTab; }
+export function getEditState() { return editState; }
+export function setEditState(t) { editState = t; }
+export { fmtMoney, todayStr, nowTime, uid, pad, parseDate, currentMonth, monthOf, fmtMonthZh, fmtDateZh, fmtDateShort, weekdayZh, sanitizeMoney, charts };
+// 供 more.js/home.js 使用的模板工具
+export async function openRecordWithTemplate(tpl) { openRecord(null, tpl); }
+
+// ---------- 初始化 ----------
+
+// 安装引导渲染（供 home.js 调用）
+export function renderInstallHookInto(hook) {
+  if (!hook) return;
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  if (isStandalone) return;
+  const dismissed = localStorage.getItem('install_banner_dismissed');
+  if (dismissed) return;
+
+  const isIOS = install.isIOS;
+  const iosText = '点浏览器底部的「分享」→「添加到主屏幕」，就能像 App 一样使用';
+  const normalText = '点下方按钮，把它添加到手机主屏幕，像 App 一样使用';
+  hook.innerHTML = `
+    <div class="install-banner">
+      <span>📲</span>
+      <span>${isIOS ? iosText : normalText}</span>
+      ${isIOS ? '' : '<button class="ib-btn" id="install-btn">安装</button>'}
+      <button class="ib-x" id="install-x">✕</button>
+    </div>`;
+
+  document.getElementById('install-x').addEventListener('click', () => {
+    localStorage.setItem('install_banner_dismissed', '1');
+    hook.innerHTML = '';
+  });
+
+  const btn = document.getElementById('install-btn');
+  if (btn) {
+    btn.addEventListener('click', async () => {
+      if (install.deferredPrompt) {
+        install.deferredPrompt.prompt();
+        await install.deferredPrompt.userChoice;
+        install.deferredPrompt = null;
+        hook.innerHTML = '';
+      }
+    });
+  }
+}
+
+async function init() {
+  setupInstallCapture();
+  await ensureDefaults();
+  await refreshData();
+
+  // tab 事件
+  document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  document.getElementById('fab-btn').addEventListener('click', () => {
+    openRecord(null);
+  });
+
+  // 注册 service worker（离线缓存）
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  switchTab('home');
+}
+
+init();

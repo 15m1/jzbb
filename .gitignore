@@ -1,0 +1,2 @@
+# 本地冒烟测试脚本（Chrome DevTools Protocol，仅本地使用）
+test.cdp.js
