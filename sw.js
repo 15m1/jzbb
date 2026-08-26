@@ -1,5 +1,5 @@
 // 记账本 Service Worker —— 离线缓存，数据仍存本机，无网络请求外发
-const CACHE_NAME = 'jizhang-v16';
+const CACHE_NAME = 'jizhang-v17';
 const ASSETS = [
   './',
   './index.html',

@@ -70,6 +70,9 @@ export function currentCatMap() {
 }
 
 // ---------- Tab 切换 ----------
+// 主 tab 列表（用于 URL hash 路由）
+const TAB_IDS = ['home', 'list', 'stats', 'more'];
+
 export function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.tab-btn[data-tab]').forEach((b) => {
@@ -77,6 +80,9 @@ export function switchTab(tab) {
   });
   document.querySelectorAll('.tab-fab').forEach((b) => b.classList.toggle('active', false));
   render();
+  // 把当前 tab 写入 URL hash，刷新后能回到当前页（不新增历史记录）
+  const target = TAB_IDS.includes(tab) ? `#${tab}` : '#home';
+  if (location.hash !== target) history.replaceState(null, '', target);
 }
 
 function render() {
@@ -720,7 +726,9 @@ async function init() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
-  switchTab('home');
+  // 打开时若有 hash，则直接进入对应 tab（刷新后留在当前页）
+  const hashTab = (location.hash || '').replace('#', '');
+  switchTab(TAB_IDS.includes(hashTab) ? hashTab : 'home');
 }
 
 init();
