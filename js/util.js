@@ -92,6 +92,42 @@ export const debounce = (fn, ms = 300) => {
 // HTML 转义：所有用户可控文本进入 innerHTML 前必须经过此函数，防 XSS 注入
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// ---------- 卡片式选择器（ac-entry） ----------
+// 生成 HTML：原生 select 透明覆盖在卡片上，点击卡片任意处弹出系统选项，外观统一
+// options: [{ value, icon, label }]
+export function acSelectHtml(id, options, selected, extraClass = '') {
+  const sel = options.find((o) => o.value === selected) || options[0] || { icon: '▫️', label: '请选择' };
+  return `
+    <div class="ac-entry ${extraClass}">
+      <span class="ae-ico">${sel.icon || '▫️'}</span>
+      <span class="ae-name">${esc(sel.label)}</span>
+      <span class="ae-caret">›</span>
+      <select id="${id}">
+        ${options.map((o) => `<option value="${esc(o.value)}" ${o.value === selected ? 'selected' : ''}>${esc(o.icon ? o.icon + ' ' + o.label : o.label)}</option>`).join('')}
+      </select>
+    </div>`;
+}
+// 绑定卡片式选择器：change 时同步图标/名称。返回 update 函数供外部手动刷新显示
+export function bindAcSelect(id, options) {
+  const select = document.getElementById(id);
+  if (!select) return null;
+  const entry = select.closest('.ac-entry');
+  const ico = entry ? entry.querySelector('.ae-ico') : null;
+  const name = entry ? entry.querySelector('.ae-name') : null;
+  const update = () => {
+    const opt = options.find((o) => o.value === select.value) || options[0];
+    if (!opt) return;
+    if (ico) ico.textContent = opt.icon || '▫️';
+    if (name) name.textContent = esc(opt.label);
+  };
+  if (!select.__acBound) {
+    select.addEventListener('change', update);
+    select.__acBound = true;
+  }
+  update();
+  return update;
+}
+
 // ---------- 最近使用分类（localStorage 持久化） ----------
 const REC_KEY = 'jizhang_recent_cats';
 // 读取最近使用分类：{ type: [categoryId, ...] }，最新在前

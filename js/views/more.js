@@ -1,7 +1,7 @@
 // 我的：账户管理、预算管理、周期账单、数据备份、关于
 import * as store from '../store.js';
 import { state, refreshData, toast, uid, openCategoryManagerPublic, openRecordWithTemplate, switchTab, install, setCurrentBook, renderBookSwitch, getCurrentBookId, currentBookName } from '../app.js';
-import { fmtMoney, monthOf, currentMonth, fmtMonthZh, pad, parseDate, weekdayZh, todayStr, esc } from '../util.js';
+import { fmtMoney, monthOf, currentMonth, fmtMonthZh, pad, parseDate, weekdayZh, todayStr, esc, acSelectHtml, bindAcSelect } from '../util.js';
 import { getSettings, saveSettings, applyTheme, applyBackground, isDark } from '../settings.js';
 
 export async function renderMore() {
@@ -255,6 +255,8 @@ export function showTemplateForm(tpl) {
   const sheetTitle = document.getElementById('record-title');
   const cats = state.categories;
   const type = tpl ? tpl.type : 'expense';
+  const catOptions = (t) => cats.filter((c) => c.type === t).map((c) => ({ value: c.id, icon: c.icon, label: c.name }));
+  const accOptions = state.accounts.map((a) => ({ value: a.id, icon: a.icon, label: a.name }));
 
   sheetTitle.textContent = tpl ? '编辑模板' : '新建模板';
   sheetBody.innerHTML = `
@@ -262,14 +264,10 @@ export function showTemplateForm(tpl) {
       <button class="${type === 'expense' ? 'active' : ''}" data-t="expense">支出</button>
       <button class="${type === 'income' ? 'active' : ''}" data-t="income">收入</button>
     </div>
-    <div class="field"><label>模板名称</label><input class="input" id="t-name" value="${tpl ? tpl.name : ''}" placeholder="如：早餐"></div>
+    <div class="field"><label>模板名称</label><input class="input" id="t-name" value="${tpl ? esc(tpl.name) : ''}" placeholder="如：早餐"></div>
     <div class="field"><label>金额（¥）</label><input class="input" id="t-amount" type="tel" inputmode="decimal" value="${tpl ? tpl.amount : ''}" placeholder="0.00"></div>
-    <div class="field"><label>分类</label>
-      <select id="t-cat">${cats.filter(c => c.type === type).map(c => `<option value="${esc(c.id)}" ${tpl && tpl.categoryId === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select>
-    </div>
-    <div class="field"><label>账户</label>
-      <select id="t-account">${state.accounts.map(a => `<option value="${esc(a.id)}" ${tpl && tpl.accountId === a.id ? 'selected' : ''}>${a.icon} ${esc(a.name)}</option>`).join('')}</select>
-    </div>
+    <div class="field"><label>分类</label>${acSelectHtml('t-cat', catOptions(type), tpl ? tpl.categoryId : '')}</div>
+    <div class="field"><label>账户</label>${acSelectHtml('t-account', accOptions, tpl ? (tpl.accountId || '') : '')}</div>
     <div class="field"><label>备注</label><input class="input" id="t-note" value="${tpl ? esc(tpl.note || '') : ''}" placeholder="可选"></div>
     <button class="btn" id="t-save">保存</button>
   `;
@@ -277,13 +275,17 @@ export function showTemplateForm(tpl) {
   overlay.hidden = false;
   document.body.style.overflow = 'hidden';
 
+  bindAcSelect('t-cat', catOptions(type));
+  bindAcSelect('t-account', accOptions);
+
   let curType = type;
-  sheetBody.querySelector('#t-switch').addEventListener('click', async (e) => {
+  sheetBody.querySelector('#t-switch').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     curType = b.dataset.t;
-    const typeCats = cats.filter(c => c.type === curType);
+    const opts = catOptions(curType);
     const sel = document.getElementById('t-cat');
-    sel.innerHTML = typeCats.map(c => `<option value="${c.id}">${c.icon} ${c.name}</option>`).join('');
+    sel.innerHTML = opts.map((o) => `<option value="${esc(o.value)}">${esc(o.icon + ' ' + o.label)}</option>`).join('');
+    bindAcSelect('t-cat', opts);
   });
 
   document.getElementById('t-save').addEventListener('click', async () => {
@@ -380,13 +382,11 @@ function showAccountForm(acc) {
   sheetTitle.textContent = acc ? '编辑账户' : '添加账户';
   sheetBody.innerHTML = `
     <div class="field"><label>账户名称</label><input class="input" id="a-name" value="${acc ? esc(acc.name) : ''}" placeholder="如：现金、银行卡"></div>
-    <div class="field"><label>类型</label>
-      <select id="a-type">
-        <option value="cash" ${acc && acc.type === 'cash' ? 'selected' : ''}>现金</option>
-        <option value="bank" ${acc && acc.type === 'bank' ? 'selected' : ''}>银行卡</option>
-        <option value="e-wallet" ${acc && acc.type === 'e-wallet' ? 'selected' : ''}>电子钱包</option>
-      </select>
-    </div>
+    <div class="field"><label>类型</label>${acSelectHtml('a-type', [
+      { value: 'cash', icon: '💵', label: '现金' },
+      { value: 'bank', icon: '💳', label: '银行卡' },
+      { value: 'e-wallet', icon: '📱', label: '电子钱包' },
+    ], acc ? acc.type : 'cash')}</div>
     <div class="field"><label>初始余额</label><input class="input" id="a-balance" type="tel" inputmode="decimal" value="${acc && acc.initialBalance ? acc.initialBalance : ''}" placeholder="0.00"></div>
     <div class="field"><label>图标</label>
       <div class="cat-grid" id="a-icons">
@@ -402,6 +402,12 @@ function showAccountForm(acc) {
   `;
   overlay.hidden = false;
   document.body.style.overflow = 'hidden';
+
+  bindAcSelect('a-type', [
+    { value: 'cash', icon: '💵', label: '现金' },
+    { value: 'bank', icon: '💳', label: '银行卡' },
+    { value: 'e-wallet', icon: '📱', label: '电子钱包' },
+  ]);
 
   let icon = acc ? acc.icon : '💵';
   let color = acc ? acc.color : '#10b981';
@@ -508,20 +514,17 @@ function showBudgetForm(bg) {
   const sheetTitle = document.getElementById('record-title');
   const curMonth = monthOf(new Date());
   const expenseCats = state.categories.filter((c) => c.type === 'expense');
+  const bCatOptions = [{ value: '', icon: '🎯', label: '总预算（所有支出）' }, ...expenseCats.map((c) => ({ value: c.id, icon: c.icon, label: c.name }))];
   sheetTitle.textContent = bg ? '编辑预算' : '添加预算';
   sheetBody.innerHTML = `
-    <div class="field"><label>预算范围</label>
-      <select id="b-cat">
-        <option value="">总预算（所有支出）</option>
-        ${expenseCats.map((c) => `<option value="${c.id}" ${bg && bg.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}
-      </select>
-    </div>
+    <div class="field"><label>预算范围</label>${acSelectHtml('b-cat', bCatOptions, bg ? (bg.categoryId || '') : '')}</div>
     <div class="field"><label>月份</label><input class="input" type="month" id="b-month" value="${bg ? bg.month : curMonth}"></div>
     <div class="field"><label>预算金额（¥）</label><input class="input" id="b-limit" type="tel" inputmode="decimal" value="${bg ? bg.limit : ''}" placeholder="0.00"></div>
     <button class="btn" id="b-save">保存</button>
   `;
   overlay.hidden = false;
   document.body.style.overflow = 'hidden';
+  bindAcSelect('b-cat', bCatOptions);
   document.getElementById('b-save').addEventListener('click', async () => {
     const limit = parseFloat(document.getElementById('b-limit').value);
     if (!limit || limit <= 0) { toast('请输入有效预算金额'); return; }
@@ -598,7 +601,14 @@ function showRecurringForm(r) {
   const expenseCats = state.categories.filter((c) => c.type === 'expense');
   const incomeCats = state.categories.filter((c) => c.type === 'income');
   const allCats = [...expenseCats, ...incomeCats];
-  const accOpts = state.accounts.map((a) => `<option value="${a.id}" ${r && r.accountId === a.id ? 'selected' : ''}>${a.icon} ${a.name}</option>`).join('');
+  const rCatOptions = allCats.map((c) => ({ value: c.id, icon: c.icon, label: c.name }));
+  const rAccOptions = state.accounts.map((a) => ({ value: a.id, icon: a.icon, label: a.name }));
+  const rFreqOptions = [
+    { value: 'daily', icon: '🔁', label: '每天' },
+    { value: 'weekly', icon: '📅', label: '每周' },
+    { value: 'monthly', icon: '🗓️', label: '每月' },
+    { value: 'yearly', icon: '📆', label: '每年' },
+  ];
 
   sheetTitle.textContent = r ? '编辑周期账单' : '添加周期账单';
   sheetBody.innerHTML = `
@@ -607,20 +617,19 @@ function showRecurringForm(r) {
       <button class="${r && r.type === 'income' ? 'active' : ''}" data-t="income">收入</button>
     </div>
     <div class="field"><label>金额（¥）</label><input class="input" id="r-amount" type="tel" inputmode="decimal" value="${r ? r.amount : ''}" placeholder="0.00"></div>
-    <div class="field"><label>分类</label><select id="r-cat">${allCats.map((c) => `<option value="${c.id}" ${r && r.categoryId === c.id ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}</select></div>
-    <div class="field"><label>账户</label><select id="r-account">${accOpts}</select></div>
-    <div class="field"><label>周期</label><select id="r-freq">
-      <option value="daily" ${r && r.freq === 'daily' ? 'selected' : ''}>每天</option>
-      <option value="weekly" ${r && r.freq === 'weekly' ? 'selected' : ''}>每周</option>
-      <option value="monthly" ${r && r.freq === 'monthly' ? 'selected' : ''}>每月</option>
-      <option value="yearly" ${r && r.freq === 'yearly' ? 'selected' : ''}>每年</option>
-    </select></div>
+    <div class="field"><label>分类</label>${acSelectHtml('r-cat', rCatOptions, r ? r.categoryId : '')}</div>
+    <div class="field"><label>账户</label>${acSelectHtml('r-account', rAccOptions, r ? r.accountId : '')}</div>
+    <div class="field"><label>周期</label>${acSelectHtml('r-freq', rFreqOptions, r ? r.freq : 'monthly')}</div>
     <div class="field"><label>下次生成日期</label><input class="input" type="date" id="r-next" value="${r ? r.nextDate : todayStr()}"></div>
     <div class="field"><label>备注</label><input class="input" id="r-note" value="${r ? esc(r.note || '') : ''}" placeholder="如：每月房租"></div>
     <button class="btn" id="r-save">保存</button>
   `;
   overlay.hidden = false;
   document.body.style.overflow = 'hidden';
+
+  bindAcSelect('r-cat', rCatOptions);
+  bindAcSelect('r-account', rAccOptions);
+  bindAcSelect('r-freq', rFreqOptions);
 
   let type = r ? r.type : 'expense';
   sheetBody.querySelector('#r-switch').addEventListener('click', (e) => {

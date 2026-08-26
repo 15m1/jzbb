@@ -1,7 +1,7 @@
 // 账单列表：按月查看，分组，编辑删除
 import * as store from '../store.js';
 import { state, refreshData, openRecord, toast, currentAccountMap, currentCatMap, getCurrentBookId, openImageViewer } from '../app.js';
-import { fmtMoney, fmtDateZh, fmtDateShort, weekdayZh, pad, parseDate, monthOf, fmtMonthZh, debounce, esc } from '../util.js';
+import { fmtMoney, fmtDateZh, fmtDateShort, weekdayZh, pad, parseDate, monthOf, fmtMonthZh, debounce, esc, acSelectHtml, bindAcSelect } from '../util.js';
 
 let listMonth = (() => monthOf(new Date()))();
 // 时间范围：month | 3m | year | all | custom
@@ -59,8 +59,8 @@ export async function renderList() {
   const hasFilter = filter.keyword || filter.type || filter.categoryId || filter.accountId || filter.tag || filter.min !== '' || filter.max !== '';
 
   // 分类/账户筛选选项
-  const catOpts = state.categories.map((c) => `<option value="${esc(c.id)}" ${filter.categoryId === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('');
-  const accOpts = state.accounts.map((a) => `<option value="${esc(a.id)}" ${filter.accountId === a.id ? 'selected' : ''}>${a.icon} ${esc(a.name)}</option>`).join('');
+  const fCatOptions = [{ value: '', icon: '▫️', label: '全部' }, ...state.categories.map((c) => ({ value: c.id, icon: c.icon, label: c.name }))];
+  const fAccOptions = [{ value: '', icon: '▫️', label: '全部' }, ...state.accounts.map((a) => ({ value: a.id, icon: a.icon, label: a.name }))];
 
   const tagHtml = (t) => (t.tags && t.tags.length ? ' ' + t.tags.map((x) => `<span class="tx-tag">#${esc(x)}</span>`).join('') : '');
   const attachHtml = (t) => (t.attach ? `<button class="tx-attach" data-attach="${t.id}">🖼️</button>` : '');
@@ -132,12 +132,10 @@ export async function renderList() {
         </div>
       </div>
       <div class="filter-row">
-        <label>分类</label>
-        <select id="f-cat"><option value="">全部</option>${catOpts}</select>
+        <label>分类</label>${acSelectHtml('f-cat', fCatOptions, filter.categoryId)}
       </div>
       <div class="filter-row">
-        <label>账户</label>
-        <select id="f-acc"><option value="">全部</option>${accOpts}</select>
+        <label>账户</label>${acSelectHtml('f-acc', fAccOptions, filter.accountId)}
       </div>
       <div class="filter-row">
         <label>标签</label>
@@ -190,6 +188,8 @@ export async function renderList() {
     chip.addEventListener('click', () => { filter.type = chip.dataset.v; renderList(); });
   });
   // 分类 / 账户 / 金额
+  bindAcSelect('f-cat', fCatOptions);
+  bindAcSelect('f-acc', fAccOptions);
   const fCat = document.getElementById('f-cat');
   if (fCat) fCat.addEventListener('change', () => { filter.categoryId = fCat.value; renderList(); });
   const fAcc = document.getElementById('f-acc');
