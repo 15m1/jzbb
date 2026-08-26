@@ -31,6 +31,31 @@ function matchFilter(t, catMap, accMap) {
   return true;
 }
 
+// 判断账单是否落在当前时间范围内
+function inRange(t) {
+  const d = t.date;
+  if (listRange === 'month') return monthOf(parseDate(d)) === listMonth;
+  if (listRange === 'custom') {
+    if (rangeStart && d < rangeStart) return false;
+    if (rangeEnd && d > rangeEnd) return false;
+    return true;
+  }
+  const now = new Date();
+  if (listRange === '3m') return parseDate(d) >= new Date(now.getFullYear(), now.getMonth() - 2, 1);
+  if (listRange === 'year') return parseDate(d) >= new Date(now.getFullYear() - 1, now.getMonth(), 1);
+  return true; // all
+}
+
+function rangeName() {
+  return { month: '本月', '3m': '近三月', year: '近一年', all: '全部', custom: '区间' }[listRange] || '本月';
+}
+
+// 分组日期显示：非当年补年份，避免跨年混淆
+function groupDateLabel(d) {
+  const y = parseDate(d).getFullYear();
+  return (y !== new Date().getFullYear() ? y + '年' : '') + fmtDateShort(d) + ' ' + weekdayZh(d);
+}
+
 export async function renderList() {
   const content = document.getElementById('content');
   const tx = state.txCache.filter((t) => t.bookId === getCurrentBookId());
